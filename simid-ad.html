@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Audi SIMID creative</title>
+  <style>
+    /* Transparent page, so the video underneath stays visible */
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: transparent;
+      cursor: pointer;
+      font-family: Arial, sans-serif;
+    }
+
+    /* Button, in the lower third, where the scrolling band will appear */
+    #btn {
+      position: absolute;
+      left: 50%;
+      bottom: 20%;
+      transform: translate(-50%, 50%);
+      padding: 14px 28px;
+      font-size: 18px;
+      border: 0;
+      border-radius: 6px;
+      background: #fff;
+      color: #111;
+      cursor: pointer;
+    }
+
+    /* Scrolling band, inside the lower third of the screen */
+    #ticker {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 12%;
+      height: 16%;
+      overflow: hidden;
+      background: rgba(0, 0, 0, .75);
+      color: #fff;
+    }
+
+    #msg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      white-space: nowrap;
+      font-size: clamp(18px, 4.5vw, 72px);
+      font-weight: bold;
+      animation: scroll-left 20s linear infinite;
+    }
+
+    /* 20s = time for one pass */
+    #msg span+span::before {
+      content: '\2022';
+      margin: 0 1em;
+    }
+
+    /* dot between sentences */
+    #ad.paused #msg {
+      animation-play-state: paused;
+    }
+
+    @keyframes scroll-left {
+      from {
+        transform: translateX(100vw);
+      }
+
+      /* starts off the right edge */
+      to {
+        transform: translateX(-100%);
+      }
+
+      /* ends off the left edge */
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="ad" hidden>
+    <button id="btn">Message</button>
+    <div id="ticker" hidden>
+      <div id="msg">
+        <span>Level up your swing game at our quattro Golf Lounge</span>
+        <span>Experience events, art and more the Audi way</span>
+        <span>Thrill your taste buds at the Audi x Burnt Ends Bakery</span>
+        <span>Get into top gear at the Audi Performance Suite</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ---- SIMID messaging ----
+    const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    let nextMessageId = 0;
+
+    // ---- Landing page ----
+    let landingPage = ''; // filled in from <ClickThrough> in the VAST file
+    let navigationSupport = '';
+    let started = false;
+
+    function send(type, args) {
+      window.parent.postMessage(JSON.stringify({
+        sessionId, messageId: nextMessageId++, timestamp: Date.now(), type, args
+      }), '*');
+    }
+
+    // Tell the player that its message was handled
+    function resolve(message) {
+      send('resolve', { messageId: message.messageId, value: {} });
+    }
+
+    window.addEventListener('message', (event) => {
+      if (event.source !== window.parent) return;
+      let message;
+      try { message = JSON.parse(event.data); } catch { return; }
+      if (!message || message.sessionId !== sessionId) return;
+
+      switch (message.type) {
+        case 'SIMID:Player:init': {
+          const { creativeData = {}, environmentData = {} } = message.args || {};
+          // The <ClickThrough> from the VAST file
+          landingPage = creativeData.clickThruUri || creativeData.clickThruUrl || landingPage;
+          navigationSupport = environmentData.navigationSupport || '';
+          resolve(message);
+          break;
+        }
+        case 'SIMID:Player:startCreative':
+          started = true;
+          document.getElementById('ad').hidden = false;
+          resolve(message);
+          break;
+        // Stop and restart the text together with the video
+        case 'SIMID:Media:pause':
+          document.getElementById('ad').classList.add('paused');
+          break;
+        case 'SIMID:Media:play':
+        case 'SIMID:Media:playing':
+          document.getElementById('ad').classList.remove('paused');
+          break;
+        case 'SIMID:Player:adStopped':
+        case 'SIMID:Player:adSkipped':
+        case 'SIMID:Player:fatalError':
+          started = false;
+          document.getElementById('ad').hidden = true;
+          resolve(message);
+          break;
+      }
+    });
+
+    // ---- The interactive part ----
+    document.getElementById('btn').addEventListener('click', () => {
+      document.getElementById('btn').hidden = true;
+      document.getElementById('ticker').hidden = false; // starts the scroll
+      // Optional: ask the player to pause the video
+      // send('SIMID:Creative:requestPause');
+    });
+
+    // A click anywhere except the button opens the landing page
+    document.addEventListener('click', (event) => {
+      if (!started || !landingPage || navigationSupport === 'notSupported' || event.target.closest('#btn')) return;
+
+      // On the web the ad usually opens the page itself. Otherwise the player does it.
+      let opened = null;
+      if (navigationSupport === 'adHandles') {
+        opened = window.open(landingPage, '_blank');
+      }
+
+      // Always tell the player, so that it can count the click
+      send('SIMID:Creative:clickThru', {
+        x: Math.round(event.clientX),
+        y: Math.round(event.clientY),
+        playerHandles: !opened,
+        uri: landingPage,
+        url: landingPage // older SIMID 1.0 name
+      });
+    });
+
+    // The creative always speaks first
+    send('createSession');
+  </script>
+</body>
+
+</html>
