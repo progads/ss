@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" type="image/png" href="hoppr_32x32.png">
+    <title>Hoppr Tiles Ads</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
+        integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+        integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+        crossorigin="anonymous"></script>
+    <!-- Shaka Player: plays HLS (.m3u8), MPEG-DASH (.mpd) and plain MP4/WebM -->
+    <script src="https://cdn.jsdelivr.net/npm/shaka-player@5.3.6/dist/shaka-player.compiled.js"
+        integrity="sha384-jqzqM5YxxEU0mPasJt+9ftmh2tV/OXVjjuXGfFQE+yau20bBDqzIvf2cejbOf9K6"
+        crossorigin="anonymous"></script>
+
+    <style>
+        /* Page background color */
+        body {
+            --bs-body-bg: #fff;
+            background-color: var(--bs-body-bg);
+        }
+
+        /* All form fields stay white */
+        input[type="text"],
+        input[type="url"],
+        .form-control {
+            background-color: #fff;
+        }
+
+        /* TV backdrop: a photo of a TV, scaled so that its screen is exactly the 1024x576 player.
+           The --scr-* values are the screen rectangle measured in the original image's pixels;
+           change them (and the image size) if you swap in a different TV photo. */
+        #tvFrame {
+            --img-w: 1164;
+            /* samsung.avif is 1164x776 */
+            --img-h: 776;
+            --scr-x: 58;
+            /* screen's top-left corner in the image */
+            --scr-y: 60;
+            --scr-w: 1048;
+            /* screen width in the image (1048x590 ≈ 16:9) */
+
+            position: relative;
+            width: calc(var(--img-w) * 1024px / var(--scr-w));
+            aspect-ratio: 1164 / 776;
+            margin: 0 auto;
+            background: url("samsung.avif") center / 100% 100% no-repeat;
+        }
+
+        /* Player window: 1024x576 (16:9), placed on the TV's screen.
+           It shows a 1920x1080 TV screen scaled down by 1024/1920. */
+        #content {
+            width: 1024px;
+            height: 576px;
+
+            /* #content is the clipping + positioning container */
+            position: absolute;
+            left: calc(var(--scr-x) * 1024px / var(--scr-w));
+            top: calc(var(--scr-y) * 1024px / var(--scr-w));
+            overflow: hidden;
+            background: #000;
+            box-shadow: 0 0 0 2px #000;
+            /* hides the photo's screen edge where it meets the player */
+        }
+
+        /* Video fills the window; object-fit keeps the 16:9 picture without cropping or stretching */
+        #contentElement {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        /* Set here too (not only via Bootstrap classes) so the tile overlays the video even if the CDN fails */
+        #content>div:first-child {
+            position: absolute;
+            inset: 0;
+        }
+
+        /* The tile is laid out in 1920x1080 TV pixels; JS scales it into the player with transform */
+        #adContainer {
+            position: absolute;
+            top: 0px;
+            left: 0px;
+            transform-origin: top left;
+        }
+
+        #nativeAdContainer img {
+            display: block;
+            max-width: none;
+            /* keep TV-pixel size even if Bootstrap limits images */
+            cursor: pointer;
+        }
+
+        /* Remote-control focus ring for the tile (OK / Enter = click) */
+        #nativeAdContainer img:focus {
+            outline: 4px solid #0d6efd;
+            outline-offset: -4px;
+        }
+
+        /* Tracker log under the player */
+        #trackerLogBar,
+        #trackerLogWrap {
+            width: 1024px;
+            margin: 0 auto;
+        }
+
+        #trackerLogWrap {
+            max-height: 260px;
+            overflow-y: auto;
+            font-size: 0.8rem;
+            margin-bottom: 1rem;
+        }
+
+        #trackerLogWrap .url {
+            max-width: 560px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container-fluid bg-dark text-center">
+        <a class="text-decoration-none" href="https://www.magnite.com/sellers/">
+            <img class="img-fluid align-middle" src="Hoppr_Logo.png" alt="SpringServe Logo">
+            <span class="text-white align-middle fs-1">&nbsp;Tiles Ad</span>
+        </a>
+    </div>
+    <div class="container mt-1">
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="user-agent-input">User-Agent:</label>
+            <input class="form-control fs-6 me-2" id="user-agent-input" type="text" name="input-user-agent"
+                placeholder="Leave empty to use the browser's own User-Agent">
+        </div>
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ip-addr-input">IP Address:</label>
+            <input class="form-control fs-6 me-2" id="ip-addr-input" type="text" name="input-ip-addr"
+                value="203.117.45.22" placeholder="Leave empty to not send an IP address (e.g. 203.0.113.10)">
+        </div>
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="video-url-input">Video URL:</label>
+            <input class="form-control fs-6" id="video-url-input" type="url" name="input-video"
+                value="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">
+            <button class="btn btn-primary ms-1 me-2" id="load_video" type="button">Load Video</button>
+        </div>
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ad-tag-input">Tiles URL:</label>
+            <input class="form-control fs-6" id="ad-tag-input" type="url" name="input-tag"
+                value="https://tiles.springserve.com/nv/1038927?w=320&amp;h=1080&amp;native_template=clickable_image&amp;app_name=Starhub%20TV%2B%20Pro&amp;app_bundle=com.starhub.tv.stb&amp;app_store_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.starhub.tv.stb&amp;url=starhubtvplus.com&amp;did=a7f6e388-c273-42c9-b350-8481f4231b95&amp;ifa_type=ppid&amp;dnt=0&amp;coppa=0&amp;lmt=0&amp;us_privacy=1---&amp;gdpr=0">
+            <button class="btn btn-primary ms-1" id="get_tiles" type="button">Load</button>
+            <button class="btn btn-info ms-1 me-2" id="clear_tiles" type="button">Unload</button>
+        </div>
+
+        <div class="container mt-1">
+            <!-- Position is in 1920x1080 TV pixels; Scale 1 = the creative's real size on the TV -->
+            <form class="my-0">
+                <div class="container border border-secondary bg-white d-inline p-1 me-5">
+                    <label class="form-label fs-6" for="vpos_value">Vertical Position:</label>
+                    <input type="text" id="vpos_value" value="0" style="width: 50px; border: 0">
+                    <input type="range" id="vertical_pos" min="-1080" max="1080" step="1" value="0">
+                </div>
+                <div class="container border border-secondary bg-white d-inline p-1 me-5">
+                    <label class="form-label fs-6" for="hpos_value">Horizontal Position:</label>
+                    <input type="text" id="hpos_value" value="0" style="width: 50px; border: 0">
+                    <input type="range" id="horizontal_pos" min="-1920" max="1920" step="1" value="0">
+                </div>
+                <div class="container border border-secondary bg-white d-inline p-1 me-5">
+                    <label class="form-label fs-6" for="scale_value">Scale:</label>
+                    <input type="text" id="scale_value" value="1.00000" style="width: 70px; border: 0">
+                    <input type="range" id="tiles_scale" min="0" max="3" step="0.00001" value="1">
+                </div>
+                <div class="container d-inline">
+                    <input class="btn btn-dark btn-sm" type="reset" id="reset_values" value="Default Values">
+                </div>
+            </form>
+        </div>
+
+        <!-- TV backdrop; the player sits on its screen -->
+        <div id="tvFrame">
+            <!-- #content clips children because of overflow:hidden -->
+            <div id="content">
+                <div class="position-absolute top-0 start-0 w-100 h-100">
+                    <!-- Source is set from the Video URL field on page load -->
+                    <video id="contentElement" width="1024" height="576" controls autoplay loop muted
+                        playsinline></video>
+                </div>
+
+                <div class="position-absolute" id="adContainer">
+                    <div id="nativeAdContainer"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tracker log: every tracker URL, the moment it fired, and what came back -->
+        <div class="d-flex align-items-center gap-3 mb-1" id="trackerLogBar">
+            <span class="fw-semibold">Tracker log</span>
+            <div class="form-check form-switch m-0">
+                <input class="form-check-input" type="checkbox" id="fire-trackers" checked>
+                <label class="form-check-label" for="fire-trackers">Fire trackers (off = log only, nothing sent)</label>
+            </div>
+            <button class="btn btn-outline-secondary btn-sm ms-auto" id="clear_log" type="button">Clear log</button>
+        </div>
+        <div class="border" id="trackerLogWrap">
+            <table class="table table-sm table-striped mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Time</th>
+                        <th>Moment</th>
+                        <th>URL (hover for full)</th>
+                        <th>Result</th>
+                    </tr>
+                </thead>
+                <tbody id="trackerLog"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // Player window size (must match #content in the CSS)
+        const VIDEO_W = 1024;
+        const VIDEO_H = 576;
+
+        // The creative is designed for a 1920x1080 TV screen; the player shows that screen at 1024x576
+        const TV_W = 1920;
+        const TV_H = 1080;
+        const TV_TO_PLAYER = VIDEO_W / TV_W;   // 0.53333
+
+        const adContainer = document.getElementById("adContainer");
+        const nativeAdContainer = document.getElementById("nativeAdContainer");
+
+        const verticalInput = document.getElementById("vpos_value");
+        const verticalSlider = document.getElementById("vertical_pos");
+        const horizontalInput = document.getElementById("hpos_value");
+        const horizontalSlider = document.getElementById("horizontal_pos");
+        const scaleInput = document.getElementById("scale_value");
+        const scaleSlider = document.getElementById("tiles_scale");
+
+        // Video and buttons
+        const video = document.getElementById("contentElement");
+        const getTilesBtn = document.getElementById("get_tiles");
+        const clearTilesBtn = document.getElementById("clear_tiles");
+
+        // Video URL field
+        const videoUrlInput = document.getElementById("video-url-input");
+        const loadVideoBtn = document.getElementById("load_video");
+
+        // User-Agent field: pre-filled with a StarHub STB (Android WebView) User-Agent
+        const userAgentInput = document.getElementById("user-agent-input");
+        // userAgentInput.value = navigator.userAgent;
+        userAgentInput.value = "Mozilla/5.0 (Linux; Android 12; NVSH800H1 Build/SC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.46 Mobile Safari/537.36";
+
+        // IP Addr field: sent as the "ip" query parameter on tiles requests (only if not empty)
+        const ipAddrInput = document.getElementById("ip-addr-input");
+        ipAddrInput.addEventListener("input", () => ipAddrInput.classList.remove("is-invalid"));
+
+        // Basic IPv4 / IPv6 format check
+        function isValidIp(ip) {
+            const ipv4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+            const ipv6 = /^[0-9a-fA-F:.]+$/;
+            return ipv4.test(ip) || (ip.includes(":") && ipv6.test(ip));
+        }
+
+        // Request headers for ad calls: User-Agent and X-Forwarded-For, each only if its field is filled in
+        function adRequestHeaders() {
+            const ua = userAgentInput.value.trim();
+            // Header values are sent as plain text (URL-encoding is only for the query string)
+            const headers = ua ? { "User-Agent": ua } : {};
+            // X-Forwarded-For: the IP Addr field, only if it is not empty and looks valid
+            const ip = ipAddrInput.value.trim();
+            if (ip && isValidIp(ip)) headers["X-Forwarded-For"] = ip;
+            return headers;
+        }
+
+        // Shaka Player instance (null if Shaka failed to load or the browser is unsupported)
+        let player = null;
+        let playerReady = null;
+
+        function initPlayer() {
+            if (typeof shaka === "undefined") {
+                console.warn("Shaka Player did not load; falling back to the native player (MP4/WebM only).");
+                return Promise.resolve();
+            }
+            shaka.polyfill.installAll();
+            if (!shaka.Player.isBrowserSupported()) {
+                console.warn("Shaka Player is not supported in this browser; falling back to the native player.");
+                return Promise.resolve();
+            }
+            const p = new shaka.Player();
+            p.addEventListener("error", (e) => {
+                const err = e.detail;
+                console.error(`Shaka error ${err.code} (category ${err.category}):`, err);
+            });
+            return p.attach(video).then(() => { player = p; });
+        }
+
+        async function loadVideo() {
+            const src = videoUrlInput.value.trim();
+            if (!src) return;
+            try {
+                new URL(src);   // basic validation
+            } catch {
+                console.error(`Invalid video URL: ${src}`);
+                videoUrlInput.classList.add("is-invalid");
+                return;
+            }
+            videoUrlInput.classList.remove("is-invalid");
+            clearTilesBtn.click();
+
+            await playerReady;
+            try {
+                if (player) {
+                    // Shaka detects HLS / DASH / MP4 from the URL and response
+                    await player.load(src);
+                } else {
+                    video.src = src;
+                    video.load();
+                }
+                console.log(`Video loaded: ${src}`);
+            } catch (err) {
+                videoUrlInput.classList.add("is-invalid");
+                console.error(`Could not load video (code ${err.code ?? "n/a"}): ${src}`, err);
+                return;
+            }
+            video.play().catch(err => console.warn(`Autoplay blocked: ${err.message}`));
+        }
+
+        loadVideoBtn.addEventListener("click", loadVideo);
+        videoUrlInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                loadVideo();
+            }
+        });
+        videoUrlInput.addEventListener("input", () => videoUrlInput.classList.remove("is-invalid"));
+
+        video.addEventListener("error", () => {
+            const err = video.error;
+            if (err) console.error(`Video error (code ${err.code}): could not play ${video.currentSrc || video.src}`);
+        });
+
+        // When video is paused → click Get Tiles
+        video.addEventListener("pause", () => {
+            if (!video.ended) getTilesBtn.click();
+        });
+
+        // When playback resumes → click Clear Tiles
+        const clickClearOnPlay = () => {
+            if (!video.paused) clearTilesBtn.click();
+        };
+        video.addEventListener("play", clickClearOnPlay);
+        video.addEventListener("playing", clickClearOnPlay);
+
+        // ---------------------------------------------------------------------
+        // TV → player mapping
+        //
+        // Everything about the tile is in 1920x1080 TV pixels: its size (from the bid's img.w / img.h),
+        // its position (the sliders) and its scale (1 = real size on the TV). One factor,
+        // TV_TO_PLAYER = 1024 / 1920, converts the whole TV screen into the 1024x576 player,
+        // so the preview keeps the same proportions as the set-top box.
+        // ---------------------------------------------------------------------
+
+        // Apply the slider values to the tile
+        function applyTile() {
+            const x = parseInt(horizontalSlider.value, 10) || 0;   // TV px
+            const y = parseInt(verticalSlider.value, 10) || 0;     // TV px
+            const s = parseFloat(scaleSlider.value);               // 1 = native TV size
+            const scale = isNaN(s) ? 1 : s;
+            adContainer.style.left = (x * TV_TO_PLAYER) + "px";
+            adContainer.style.top = (y * TV_TO_PLAYER) + "px";
+            adContainer.style.transform = `scale(${scale * TV_TO_PLAYER})`;
+        }
+
+        // Set position (TV px) and scale, update the controls, and apply
+        function setTile(x, y, s) {
+            horizontalSlider.value = x;
+            horizontalInput.value = x;
+            verticalSlider.value = y;
+            verticalInput.value = y;
+            scaleSlider.value = s;
+            scaleInput.value = Number(s).toFixed(5);
+            applyTile();
+        }
+
+        // "Default Values" button: back to the top-left corner at real TV size
+        function placeTileOnTv() {
+            setTile(0, 0, 1);
+        }
+
+        // Sliders → text fields → tile
+        [verticalSlider, horizontalSlider, scaleSlider].forEach((slider) => {
+            slider.addEventListener("input", () => {
+                verticalInput.value = verticalSlider.value;
+                horizontalInput.value = horizontalSlider.value;
+                scaleInput.value = parseFloat(scaleSlider.value).toFixed(5);
+                applyTile();
+            });
+        });
+
+        // Text fields → sliders → tile (only values inside the slider's range)
+        [[verticalInput, verticalSlider], [horizontalInput, horizontalSlider], [scaleInput, scaleSlider]]
+            .forEach(([field, slider]) => {
+                field.addEventListener("input", () => {
+                    const v = parseFloat(field.value);
+                    if (!isNaN(v) && v >= parseFloat(slider.min) && v <= parseFloat(slider.max)) {
+                        slider.value = v;
+                        applyTile();
+                    }
+                });
+            });
+
+        // Reset values: back to the default placement for the current creative
+        document.getElementById("reset_values").addEventListener("click", (e) => {
+            e.preventDefault();
+            placeTileOnTv();
+        });
+
+        applyTile();   // start with the TV mapping applied
+
+        // ---------------------------------------------------------------------
+        // Native ad + trackers (OpenRTB Native 1.2)
+        //
+        //   Moment                          What fires
+        //   ------------------------------  --------------------------------------------
+        //   Bid response received           bid.nurl (win notice), if present
+        //   Tile image loaded and shown     every native.imptrackers[] URL
+        //                                   every eventtrackers[] with event 1 (impression)
+        //                                   bid.burl (billing notice), if present
+        //   >= 50% of tile visible for 1s   eventtrackers[] with event 2 (viewable-mrc50)
+        //   100% of tile visible for 1s     eventtrackers[] with event 3 (viewable-mrc100)
+        //   Tile clicked (mouse / OK key)   every link.clicktrackers[] URL (asset + native link),
+        //                                   then link.url opens in a new tab if it is not empty
+        //
+        // Impression and viewability trackers fire once per tile; click trackers fire on every click.
+        // eventtrackers method 1 = image pixel, method 2 = JavaScript tag.
+        // Pixels are sent as no-cors GETs: no CORS preflight and no custom headers, so they
+        // reach the tracker even when it does not allow cross-origin requests.
+        // ---------------------------------------------------------------------
+        const EVENT_NAMES = { 1: "impression", 2: "viewable-mrc50", 3: "viewable-mrc100", 4: "viewable-video50" };
+        const VIEW_RULES = [
+            { event: 2, ratio: 0.5, ms: 1000 },    // MRC display: 50% of pixels for 1 continuous second
+            { event: 3, ratio: 0.99, ms: 1000 }    // 100% of pixels for 1 continuous second
+        ];
+
+        const contentBox = document.getElementById("content");
+        const fireTrackersToggle = document.getElementById("fire-trackers");
+        const trackerLog = document.getElementById("trackerLog");
+        const trackerLogWrap = document.getElementById("trackerLogWrap");
+        document.getElementById("clear_log").addEventListener("click", () => trackerLog.replaceChildren());
+
+        let currentAd = null;   // tile on screen and its tracking state
+        let inflight = null;    // AbortController of the pending tiles request
+        let requestSeq = 0;     // bumps on every load/unload so late responses are ignored
+
+        // Add a row to the tracker log; returns a function that updates the Result cell
+        function logTracker(moment, url, result) {
+            const now = new Date();
+            const time = now.toLocaleTimeString("en-GB", { hour12: false }) + "." + String(now.getMilliseconds()).padStart(3, "0");
+            const row = trackerLog.insertRow();
+            row.insertCell().textContent = time;
+            row.insertCell().textContent = moment;
+            const urlCell = row.insertCell();
+            const urlDiv = document.createElement("div");
+            urlDiv.className = "url text-truncate";
+            urlDiv.textContent = url || "—";
+            urlDiv.title = url || "";
+            urlCell.appendChild(urlDiv);
+            const resultCell = row.insertCell();
+            resultCell.textContent = result;
+            trackerLogWrap.scrollTop = trackerLogWrap.scrollHeight;
+            console.log(`[tracker] ${time} ${moment}: ${result}${url ? " → " + url : ""}`);
+            return (text) => {
+                resultCell.textContent = text;
+                console.log(`[tracker] ${moment}: ${text}${url ? " → " + url : ""}`);
+            };
+        }
+
+        // Replace standard OpenRTB auction macros, e.g. ${AUCTION_PRICE}
+        function expandMacros(url, ad) {
+            const values = {
+                AUCTION_ID: ad.auctionId,
+                AUCTION_BID_ID: ad.bid.id,
+                AUCTION_IMP_ID: ad.bid.impid,
+                AUCTION_SEAT_ID: ad.seat,
+                AUCTION_AD_ID: ad.bid.adid,
+                AUCTION_PRICE: ad.bid.price,
+                AUCTION_CURRENCY: ad.currency
+            };
+            return url.replace(/\$\{(AUCTION_[A-Z_]+)\}/g, (macro, name) =>
+                values[name] != null ? encodeURIComponent(values[name]) : macro);
+        }
+
+        // Send one tracker. method 1 = image pixel, method 2 = JavaScript tag
+        function fireTracker(ad, moment, url, method = 1) {
+            if (!url) return;
+            url = expandMacros(url, ad);
+            if (!fireTrackersToggle.checked) {
+                logTracker(moment, url, "not sent (Fire trackers is off)");
+                return;
+            }
+            const update = logTracker(moment, url, "sending…");
+            if (method === 2) {
+                const s = document.createElement("script");
+                s.async = true;
+                s.onload = () => update("sent (JS loaded)");
+                s.onerror = () => update("FAILED (JS did not load)");
+                s.src = url;
+                ad.scripts.push(s);
+                document.body.appendChild(s);
+                return;
+            }
+            // Pixel: a no-cors GET, like an <img> pixel (no preflight, no custom headers, cookies sent),
+            // but cache "no-store" so repeat clicks on the same tile really go out again
+            // (an <img> with the same URL is served from the browser's image cache with no request).
+            // keepalive lets it finish even if the page is closed straight after a click.
+            // The reply is opaque, so the HTTP status is not readable: check the Network tab for it.
+            fetch(url, { mode: "no-cors", cache: "no-store", credentials: "include", keepalive: true })
+                .then(() => update("sent"))
+                .catch((err) => update(`FAILED (network error / blocked: ${err.message})`));
+        }
+
+        // Fire every eventtracker for one event type (1 = impression, 2 = mrc50, 3 = mrc100, ...)
+        function fireEventTrackers(ad, event) {
+            const label = `event ${event} (${EVENT_NAMES[event] ?? "custom"})`;
+            for (const et of ad.native.eventtrackers ?? []) {
+                if (et.event !== event) continue;
+                if (et.method === 1 || et.method === 2) fireTracker(ad, label, et.url, et.method);
+                else logTracker(label, et.url, `not sent (method ${et.method} not supported)`);
+            }
+        }
+
+        // Tile is loaded and in the player: impression
+        function onImpression(ad) {
+            if (ad !== currentAd || ad.fired.has("impression")) return;
+            ad.fired.add("impression");
+            for (const url of ad.native.imptrackers ?? []) fireTracker(ad, "impression (imptrackers)", url);
+            fireEventTrackers(ad, 1);
+            if (ad.bid.burl) fireTracker(ad, "billing (burl)", ad.bid.burl);
+            startViewability(ad);
+        }
+
+        // Viewability (events 2 and 3): measured against the clipped 1024x576 player window,
+        // so moving the tile with the sliders or scaling it changes what counts as visible
+        function startViewability(ad) {
+            const trackedEvents = new Set((ad.native.eventtrackers ?? []).map(et => et.event));
+            const rules = VIEW_RULES.filter(r => trackedEvents.has(r.event));
+            if (!rules.length) return;
+            if (!("IntersectionObserver" in window)) {
+                logTracker("viewability", "", "not measured (IntersectionObserver unsupported)");
+                return;
+            }
+            ad.observer = new IntersectionObserver((entries) => {
+                const ratio = entries[entries.length - 1].intersectionRatio;
+                for (const r of rules) {
+                    const key = "view" + r.event;
+                    if (ad.fired.has(key)) continue;
+                    if (ratio >= r.ratio && !ad.timers[key]) {
+                        ad.timers[key] = setTimeout(() => {
+                            delete ad.timers[key];
+                            if (ad !== currentAd || ad.fired.has(key)) return;
+                            ad.fired.add(key);
+                            fireEventTrackers(ad, r.event);
+                        }, r.ms);
+                    } else if (ratio < r.ratio && ad.timers[key]) {
+                        clearTimeout(ad.timers[key]);   // dropped below the threshold: restart the clock
+                        delete ad.timers[key];
+                    }
+                }
+            }, { root: contentBox, threshold: [0, 0.5, 0.99, 1] });
+            ad.observer.observe(ad.img);
+        }
+
+        // Tile clicked (mouse, or OK / Enter on a remote): click trackers, then landing page
+        function onClick(ad) {
+            if (ad !== currentAd) return;
+            ad.clicks++;
+            const moment = `click #${ad.clicks} (clicktrackers)`;
+            const assetLink = ad.imgAsset.link ?? {};
+            const nativeLink = ad.native.link ?? {};
+            const trackers = new Set([...(assetLink.clicktrackers ?? []), ...(nativeLink.clicktrackers ?? [])]);
+            for (const url of trackers) fireTracker(ad, moment, url);
+
+            // An asset-level link overrides the ad's default link
+            const dest = assetLink.url || nativeLink.url;
+            if (dest) {
+                const url = expandMacros(dest, ad);
+                logTracker(`click #${ad.clicks} (landing page)`, url, "opened in new tab");
+                window.open(url, "_blank", "noopener");
+            } else {
+                logTracker(`click #${ad.clicks} (landing page)`, "", "none — link.url is empty");
+            }
+        }
+
+        // Pick the first bid with a native ad that has an image asset
+        function parseNativeResponse(data) {
+            for (const seatbid of data.seatbid ?? []) {
+                for (const bid of seatbid.bid ?? []) {
+                    if (!bid.adm) continue;
+                    let adm;
+                    try {
+                        adm = typeof bid.adm === "string" ? JSON.parse(bid.adm) : bid.adm;
+                    } catch (e) {
+                        console.error(`Bid ${bid.id}: adm is not valid JSON`, e, bid.adm);
+                        continue;
+                    }
+                    const native = adm.native ?? adm;   // Native 1.2 allows the fields with or without the "native" wrapper
+                    const imgAsset = (native.assets ?? []).find(a => a.img?.url);
+                    if (!imgAsset) {
+                        console.warn(`Bid ${bid.id}: no image asset in the native ad`, native);
+                        continue;
+                    }
+                    return {
+                        auctionId: data.id,
+                        currency: data.cur ?? "USD",
+                        seat: seatbid.seat,
+                        bid,
+                        native,
+                        imgAsset
+                    };
+                }
+            }
+            return null;
+        }
+
+        function renderAd(parsed) {
+            const ad = {
+                ...parsed,
+                img: null,
+                fired: new Set(),
+                scripts: [],
+                timers: {},
+                observer: null,
+                clicks: 0
+            };
+            currentAd = ad;
+
+            const a = ad.imgAsset.img;
+            logTracker("bid response", a.url,
+                `bid ${ad.bid.id} · ${ad.bid.price} ${ad.currency} · crid ${ad.bid.crid ?? "-"} · ${a.w ?? "?"}x${a.h ?? "?"} · loading creative`);
+            if (ad.bid.nurl) fireTracker(ad, "win notice (nurl)", ad.bid.nurl);
+
+            const img = document.createElement("img");
+            ad.img = img;
+            img.alt = "Advertisement";
+            img.tabIndex = 0;   // focusable, so a remote's OK key can click it
+
+            // Size the tile in TV pixels from the bid (img.w / img.h), so a creative served at a
+            // different resolution (e.g. 960x100 for a 1920x200 slot) still covers its slot.
+            // Without w/h in the bid, the image's own size is used as TV pixels.
+            if (a.w && a.h) {
+                img.style.width = a.w + "px";
+                img.style.height = a.h + "px";
+            }
+
+            img.onload = () => {
+                if (ad !== currentAd) return;
+                applyTile();   // place the new tile using the current Vertical / Horizontal / Scale sliders
+                onImpression(ad);
+            };
+            img.onerror = () => {
+                if (ad !== currentAd) return;
+                logTracker("render", img.src, "creative failed to load — no impression fired");
+                unloadAd();
+            };
+            img.addEventListener("click", () => onClick(ad));
+            img.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onClick(ad);
+                }
+            });
+            img.src = a.url;
+            nativeAdContainer.replaceChildren(img);
+        }
+
+        // Remove the tile, cancel any pending request and stop viewability timers
+        function unloadAd() {
+            if (inflight) {
+                inflight.abort();
+                inflight = null;
+            }
+            requestSeq++;
+            const ad = currentAd;
+            currentAd = null;
+            if (ad) {
+                ad.observer?.disconnect();
+                Object.values(ad.timers).forEach(clearTimeout);
+                ad.scripts.forEach(s => s.remove());
+            }
+            nativeAdContainer.replaceChildren();
+        }
+
+        // Clear tiles
+        clearTilesBtn.addEventListener("click", unloadAd);
+
+        // Fetch tiles
+        getTilesBtn.addEventListener("click", async () => {
+            unloadAd();   // one tile at a time
+            const seq = ++requestSeq;
+            const ctrl = new AbortController();
+            inflight = ctrl;
+            try {
+                // Add a fresh cache-buster (cb) to every request; replaces any cb already in the URL
+                const url = new URL(document.getElementById("ad-tag-input").value);
+                url.searchParams.set("cb", Date.now() + Math.floor(Math.random() * 1e6));
+
+                // Also send the User-Agent as the "ua" query parameter (URL-encoded, spaces as %20);
+                // replaces any ua already in the URL
+                url.searchParams.delete("ua");
+                const ua = userAgentInput.value.trim();
+                if (ua) url.search += (url.search ? "&" : "?") + "ua=" + encodeURIComponent(ua);
+
+                // Send the IP address as the "ip" query parameter; replaces any ip already in the URL
+                url.searchParams.delete("ip");
+                const ip = ipAddrInput.value.trim();
+                if (ip) {
+                    if (!isValidIp(ip)) {
+                        ipAddrInput.classList.add("is-invalid");
+                        throw new Error(`Invalid IP address: ${ip}`);
+                    }
+                    ipAddrInput.classList.remove("is-invalid");
+                    url.search += (url.search ? "&" : "?") + "ip=" + encodeURIComponent(ip);
+                }
+                console.log(`Tiles request: ${url.toString()}`);
+
+                const headers = adRequestHeaders();
+                if (headers["User-Agent"]) console.log(`User-Agent header: ${headers["User-Agent"]}`);
+                if (headers["X-Forwarded-For"]) console.log(`X-Forwarded-For header: ${headers["X-Forwarded-For"]}`);
+
+                const response = await fetch(url, { cache: "no-store", headers, signal: ctrl.signal });
+                if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
+
+                // No fill: 204 No Content, an empty body, or no usable bid in the response
+                const body = await response.text();
+                if (seq !== requestSeq) return;   // unloaded or replaced while waiting
+                if (response.status === 204 || !body.trim()) {
+                    logTracker("bid response", "", `no fill (HTTP ${response.status}, empty response)`);
+                    return;
+                }
+                const data = JSON.parse(body);
+                const parsed = parseNativeResponse(data);
+                if (!parsed) {
+                    logTracker("bid response", "", "no fill (no bid with a native image ad)");
+                    console.warn("No usable bid in response", data);
+                    return;
+                }
+                renderAd(parsed);
+            } catch (error) {
+                if (error.name === "AbortError") return;   // unloaded before the response arrived
+                console.error(`Error: ${error.message}`);
+            } finally {
+                if (inflight === ctrl) inflight = null;
+            }
+        });
+
+        // Set up Shaka, then load the default video from the Video URL field
+        playerReady = initPlayer().catch(err => console.error("Shaka init failed:", err));
+        loadVideo();
+    </script>
+</body>
+
+</html>
