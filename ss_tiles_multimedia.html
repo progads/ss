@@ -1,0 +1,1703 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" type="image/png" href="ss_32x32.png">
+    <title>SpringServe Tiles Multimedia Ad</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
+        integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+        integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+        crossorigin="anonymous"></script>
+    <!-- Shaka Player: plays HLS (.m3u8), MPEG-DASH (.mpd) and plain MP4/WebM for the background video -->
+    <script src="https://cdn.jsdelivr.net/npm/shaka-player@5.3.6/dist/shaka-player.compiled.js"
+        integrity="sha384-jqzqM5YxxEU0mPasJt+9ftmh2tV/OXVjjuXGfFQE+yau20bBDqzIvf2cejbOf9K6"
+        crossorigin="anonymous"></script>
+    <!-- Google IMA SDK: plays the tile's VAST video -->
+    <script src="https://imasdk.googleapis.com/js/sdkloader/ima3.js"></script>
+
+    <style>
+        /* Page background color */
+        body {
+            --bs-body-bg: #fff;
+            background-color: var(--bs-body-bg);
+        }
+
+        /* All form fields stay white */
+        input[type="text"],
+        input[type="url"],
+        .form-control {
+            background-color: #fff;
+        }
+
+        /* TV backdrop: a photo of a TV, scaled so that its screen is exactly the 1024x576 player.
+           The --scr-* values are the screen rectangle measured in the original image's pixels;
+           change them (and the image size) if you swap in a different TV photo. */
+        #tvFrame {
+            --img-w: 1164;
+            /* samsung.avif is 1164x776 */
+            --img-h: 776;
+            --scr-x: 58;
+            /* screen's top-left corner in the image */
+            --scr-y: 60;
+            --scr-w: 1048;
+            /* screen width in the image (1048x590 ≈ 16:9) */
+
+            position: relative;
+            width: calc(var(--img-w) * 1024px / var(--scr-w));
+            aspect-ratio: 1164 / 776;
+            margin: 0 auto;
+            background: url("samsung.avif") center / 100% 100% no-repeat;
+        }
+
+        /* Player window: 1024x576 (16:9), placed on the TV's screen.
+           It shows a 1920x1080 TV screen scaled down by 1024/1920. */
+        #content {
+            width: 1024px;
+            height: 576px;
+
+            /* #content is the clipping + positioning container */
+            position: absolute;
+            left: calc(var(--scr-x) * 1024px / var(--scr-w));
+            top: calc(var(--scr-y) * 1024px / var(--scr-w));
+            overflow: hidden;
+            background: #000;
+            box-shadow: 0 0 0 2px #000;
+            /* hides the photo's screen edge where it meets the player */
+        }
+
+        /* ---------------------------------------------------------------
+           Layer order inside the TV (bottom → top):
+             z 0   background (content) video   — lowest priority
+             z 10  tile video (VAST via IMA)    — medium priority
+             z 20  tile image                   — highest priority
+             z 30  scrolling text, if the ad has any (not clickable)
+           --------------------------------------------------------------- */
+
+        /* Background video fills the window; object-fit keeps the 16:9 picture */
+        #contentLayer {
+            position: absolute;
+            inset: 0;
+            z-index: 0;
+        }
+
+        #contentElement {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        /* Tile video. Sized in real player pixels by JS (no CSS transform, so the IMA
+           click layer lines up with the video). */
+        #videoTile {
+            position: absolute;
+            top: 0px;
+            left: 0px;
+            background: #000;
+            visibility: hidden;
+            /* shown once the ad video starts */
+            z-index: 10;
+        }
+
+        /* z-index 0 makes IMA's ad UI its own layer, so the control bar can sit above it */
+        #videoAdContainer {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+        }
+
+        /* Player controls for the tile video: play/pause, progress, mute, volume.
+           Lives in #videoTile (not in IMA's container), so clicking it never counts as an ad click.
+           Still under the tile image (z 20), which keeps the highest priority. */
+        #adControls {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            z-index: 1;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            height: 30px;
+            padding: 0 8px;
+            color: #fff;
+            font-size: 12px;
+            background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        #adControls[hidden] {
+            display: none;
+        }
+
+        /* Shown on hover, keyboard focus, for a few seconds after start/changes, and while paused */
+        #videoTile:hover #adControls,
+        #adControls:focus-within,
+        #adControls.show,
+        #adControls.paused {
+            opacity: 1;
+        }
+
+        #adControls button {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: #fff;
+            cursor: pointer;
+        }
+
+        #adControls button:focus-visible,
+        #adVolume:focus-visible {
+            outline: 2px solid #0d6efd;
+        }
+
+        #adControls svg {
+            width: 18px;
+            height: 18px;
+            fill: currentColor;
+        }
+
+        #adProgress {
+            flex: 1;
+            height: 4px;
+            min-width: 30px;
+            background: rgba(255, 255, 255, 0.3);
+        }
+
+        #adProgressFill {
+            width: 0;
+            height: 100%;
+            background: #ffcc00;
+        }
+
+        #adTime {
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        #adVolume {
+            width: 70px;
+            accent-color: #fff;
+            cursor: pointer;
+        }
+
+        /* Small tile: drop the time and the slider, keep play/pause and mute */
+        #adControls.compact #adTime,
+        #adControls.compact #adVolume {
+            display: none;
+        }
+
+        /* Scrolling text from the native ad's data asset (top layer; clicks pass through) */
+        #adTicker {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 32px;
+            overflow: hidden;
+            background: rgba(0, 0, 0, 0.7);
+            pointer-events: none;
+            z-index: 30;
+        }
+
+        #adTicker span {
+            position: absolute;
+            left: 0;
+            top: 0;
+            line-height: 32px;
+            font-size: 20px;
+            color: #fff;
+            white-space: nowrap;
+            will-change: transform;
+        }
+
+        /* Tile image. Laid out in 1920x1080 TV pixels; JS scales it into the player with transform */
+        #imageTile {
+            position: absolute;
+            top: 0px;
+            left: 0px;
+            transform-origin: top left;
+            z-index: 20;
+        }
+
+        #imageTile img {
+            display: block;
+            max-width: none;
+            /* keep TV-pixel size even if Bootstrap limits images */
+            cursor: pointer;
+        }
+
+        /* Remote-control focus ring for the image (OK / Enter = click) */
+        #imageTile img:focus {
+            outline: 4px solid #0d6efd;
+            outline-offset: -4px;
+        }
+
+        .tile-controls .ctl-label {
+            display: inline-block;
+            width: 95px;
+            font-weight: 600;
+        }
+
+        /* Tracker log under the player */
+        #trackerLogBar,
+        #trackerLogWrap {
+            width: 1024px;
+            margin: 0 auto;
+        }
+
+        #trackerLogWrap {
+            max-height: 260px;
+            overflow-y: auto;
+            font-size: 0.8rem;
+            margin-bottom: 1rem;
+        }
+
+        #trackerLogWrap .url {
+            max-width: 520px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container-fluid bg-dark text-center">
+        <a class="text-decoration-none" href="https://www.magnite.com/sellers/">
+            <img class="img-fluid align-middle" style="max-height: 48px;" src="ss_50x50.png" alt="SpringServe Logo">
+            <span class="text-white align-middle fs-1">&nbsp;SpringServe Tiles Multimedia Ad</span>
+        </a>
+    </div>
+    <div class="container mt-1">
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="user-agent-input">User-Agent:</label>
+            <input class="form-control fs-6 me-2" id="user-agent-input" type="text" name="input-user-agent"
+                placeholder="Leave empty to use the browser's own User-Agent">
+        </div>
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ip-addr-input">IP Address:</label>
+            <input class="form-control fs-6 me-2" id="ip-addr-input" type="text" name="input-ip-addr"
+                value="101.234.148.10" placeholder="Leave empty to not send an IP address (e.g. 101.234.148.20)">
+        </div>
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="video-url-input">Video URL:</label>
+            <input class="form-control fs-6" id="video-url-input" type="url" name="input-video"
+                value="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">
+            <button class="btn btn-primary ms-1 me-2" id="load_video" type="button">Load Video</button>
+        </div>
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ad-tag-input">Tiles URL:</label>
+            <input class="form-control fs-6" id="ad-tag-input" type="url" name="input-tag"
+                value="https://tiles.springserve.com/nvr/158383?img_w=970&amp;img_h=250&amp;vid_w=1920&amp;vid_h=1080&amp;native_template=multimedia">
+            <button class="btn btn-primary ms-1" id="get_tiles" type="button">Load</button>
+            <button class="btn btn-info ms-1 me-2" id="clear_tiles" type="button">Unload</button>
+        </div>
+
+        <!-- Position is in 1920x1080 TV pixels; Scale 1 = the creative's real size on the TV -->
+        <form class="container mt-1 tile-controls" id="tileControls">
+            <div class="mt-1">
+                <span class="ctl-label">Tile Image:</span>
+                <div class="container border border-secondary bg-white d-inline p-1 me-3">
+                    <label class="form-label fs-6" for="img_vpos_value">Vertical:</label>
+                    <input type="text" id="img_vpos_value" value="0" style="width: 50px; border: 0">
+                    <input type="range" id="img_vertical_pos" min="-1080" max="1080" step="1" value="0">
+                </div>
+                <div class="container border border-secondary bg-white d-inline p-1 me-3">
+                    <label class="form-label fs-6" for="img_hpos_value">Horizontal:</label>
+                    <input type="text" id="img_hpos_value" value="0" style="width: 50px; border: 0">
+                    <input type="range" id="img_horizontal_pos" min="-1920" max="1920" step="1" value="0">
+                </div>
+                <div class="container border border-secondary bg-white d-inline p-1 me-3">
+                    <label class="form-label fs-6" for="img_scale_value">Scale:</label>
+                    <input type="text" id="img_scale_value" value="1.00000" style="width: 70px; border: 0">
+                    <input type="range" id="img_tiles_scale" min="0" max="3" step="0.00001" value="1">
+                </div>
+            </div>
+            <div class="mt-1">
+                <span class="ctl-label">Tile Video:</span>
+                <div class="container border border-secondary bg-white d-inline p-1 me-3">
+                    <label class="form-label fs-6" for="vid_vpos_value">Vertical:</label>
+                    <input type="text" id="vid_vpos_value" value="0" style="width: 50px; border: 0">
+                    <input type="range" id="vid_vertical_pos" min="-1080" max="1080" step="1" value="0">
+                </div>
+                <div class="container border border-secondary bg-white d-inline p-1 me-3">
+                    <label class="form-label fs-6" for="vid_hpos_value">Horizontal:</label>
+                    <input type="text" id="vid_hpos_value" value="0" style="width: 50px; border: 0">
+                    <input type="range" id="vid_horizontal_pos" min="-1920" max="1920" step="1" value="0">
+                </div>
+                <div class="container border border-secondary bg-white d-inline p-1 me-3">
+                    <label class="form-label fs-6" for="vid_scale_value">Scale:</label>
+                    <input type="text" id="vid_scale_value" value="1.00000" style="width: 70px; border: 0">
+                    <input type="range" id="vid_tiles_scale" min="0" max="4" step="0.00001" value="1">
+                </div>
+                <input class="btn btn-dark btn-sm" type="reset" id="reset_values" value="Default Values">
+            </div>
+        </form>
+
+        <!-- TV backdrop; the player sits on its screen -->
+        <div id="tvFrame" class="mt-1">
+            <!-- #content clips children because of overflow:hidden -->
+            <div id="content">
+                <!-- Lowest priority: background video -->
+                <div id="contentLayer">
+                    <video id="contentElement" width="1024" height="576" controls loop playsinline></video>
+                </div>
+
+                <!-- Medium priority: tile video -->
+                <div id="videoTile">
+                    <div id="videoAdContainer"></div>
+                    <!-- Tile video player controls -->
+                    <div id="adControls" hidden>
+                        <button id="adPlayPause" type="button" title="Pause" aria-label="Pause"></button>
+                        <div id="adProgress">
+                            <div id="adProgressFill"></div>
+                        </div>
+                        <span id="adTime">0:00 / 0:00</span>
+                        <button id="adMuteBtn" type="button" title="Unmute" aria-label="Unmute"></button>
+                        <input type="range" id="adVolume" min="0" max="1" step="0.05" value="0" aria-label="Ad volume">
+                    </div>
+                </div>
+
+                <!-- Highest priority: tile image -->
+                <div id="imageTile"></div>
+            </div>
+        </div>
+
+        <!-- Tracker log: every tracker URL, the moment it fired, and what came back -->
+        <div class="d-flex align-items-center gap-3 mb-1" id="trackerLogBar">
+            <span class="fw-semibold">Tracker log</span>
+            <div class="form-check form-switch m-0">
+                <input class="form-check-input" type="checkbox" id="fire-trackers" checked>
+                <label class="form-check-label" for="fire-trackers">Fire trackers (off = log only, nothing sent)</label>
+            </div>
+            <div class="form-check form-switch m-0">
+                <input class="form-check-input" type="checkbox" id="ad-muted">
+                <label class="form-check-label" for="ad-muted">Mute ad</label>
+            </div>
+            <button class="btn btn-outline-secondary btn-sm ms-auto" id="clear_log" type="button">Clear log</button>
+        </div>
+        <div class="border" id="trackerLogWrap">
+            <table class="table table-sm table-striped mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Time</th>
+                        <th>Moment</th>
+                        <th>URL (hover for full)</th>
+                        <th>Result</th>
+                    </tr>
+                </thead>
+                <tbody id="trackerLog"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // Player window size (must match #content in the CSS)
+        const VIDEO_W = 1024;
+        const VIDEO_H = 576;
+
+        // Tiles are designed for a 1920x1080 TV screen; the player shows that screen at 1024x576
+        const TV_W = 1920;
+        const TV_H = 1080;
+        const TV_TO_PLAYER = VIDEO_W / TV_W;   // 0.53333
+
+        // Fallback sizes in TV pixels when neither the Tiles URL nor the bid gives one
+        const DEFAULT_IMG = { w: 970, h: 250 };
+        const DEFAULT_VID = { w: 480, h: 270 };
+
+        // Gap between the image and the bottom of the TV for "Default Values" (TV px)
+        const IMG_BOTTOM_MARGIN = 60;
+
+        const contentBox = document.getElementById("content");
+        const videoTile = document.getElementById("videoTile");
+        const videoAdContainer = document.getElementById("videoAdContainer");
+        const imageTile = document.getElementById("imageTile");
+
+        // Background video and buttons
+        const video = document.getElementById("contentElement");
+        const getTilesBtn = document.getElementById("get_tiles");
+        const clearTilesBtn = document.getElementById("clear_tiles");
+        const adTagInput = document.getElementById("ad-tag-input");
+        const adMutedToggle = document.getElementById("ad-muted");
+
+        const videoUrlInput = document.getElementById("video-url-input");
+        const loadVideoBtn = document.getElementById("load_video");
+
+        // User-Agent field: pre-filled with a Samsung Tizen TV User-Agent.
+        // It replaces any ua= already in the Tiles URL.
+        const userAgentInput = document.getElementById("user-agent-input");
+        userAgentInput.value = "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/3.0 Chrome/94.0.4606.31 TV Safari/537.36";
+
+        // IP Addr field: sent as the "ip" query parameter on tiles requests (only if not empty)
+        const ipAddrInput = document.getElementById("ip-addr-input");
+        ipAddrInput.addEventListener("input", () => ipAddrInput.classList.remove("is-invalid"));
+
+        // Basic IPv4 / IPv6 format check
+        function isValidIp(ip) {
+            const ipv4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+            const ipv6 = /^[0-9a-fA-F:.]+$/;
+            return ipv4.test(ip) || (ip.includes(":") && ipv6.test(ip));
+        }
+
+        // Request headers for ad calls: User-Agent and X-Forwarded-For, each only if its field is filled in
+        function adRequestHeaders() {
+            const ua = userAgentInput.value.trim();
+            const headers = ua ? { "User-Agent": ua } : {};
+            const ip = ipAddrInput.value.trim();
+            if (ip && isValidIp(ip)) headers["X-Forwarded-For"] = ip;
+            return headers;
+        }
+
+        // ---------------------------------------------------------------------
+        // Background video (Shaka Player) — lowest priority layer
+        // ---------------------------------------------------------------------
+        let player = null;
+        let playerReady = null;
+
+        function initPlayer() {
+            if (typeof shaka === "undefined") {
+                console.warn("Shaka Player did not load; falling back to the native player (MP4/WebM only).");
+                return Promise.resolve();
+            }
+            shaka.polyfill.installAll();
+            if (!shaka.Player.isBrowserSupported()) {
+                console.warn("Shaka Player is not supported in this browser; falling back to the native player.");
+                return Promise.resolve();
+            }
+            const p = new shaka.Player();
+            p.addEventListener("error", (e) => {
+                const err = e.detail;
+                console.error(`Shaka error ${err.code} (category ${err.category}):`, err);
+            });
+            return p.attach(video).then(() => { player = p; });
+        }
+
+        async function loadVideo() {
+            const src = videoUrlInput.value.trim();
+            if (!src) return;
+            try {
+                new URL(src);   // basic validation
+            } catch {
+                console.error(`Invalid video URL: ${src}`);
+                videoUrlInput.classList.add("is-invalid");
+                return;
+            }
+            videoUrlInput.classList.remove("is-invalid");
+            clearTilesBtn.click();
+
+            await playerReady;
+            try {
+                if (player) {
+                    await player.load(src);
+                } else {
+                    video.src = src;
+                    video.load();
+                }
+                console.log(`Video loaded: ${src}`);
+            } catch (err) {
+                videoUrlInput.classList.add("is-invalid");
+                console.error(`Could not load video (code ${err.code ?? "n/a"}): ${src}`, err);
+                return;
+            }
+            await startBackgroundWithSound();
+        }
+
+        loadVideoBtn.addEventListener("click", loadVideo);
+        videoUrlInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                loadVideo();
+            }
+        });
+        videoUrlInput.addEventListener("input", () => videoUrlInput.classList.remove("is-invalid"));
+
+        video.addEventListener("error", () => {
+            const err = video.error;
+            if (err) console.error(`Video error (code ${err.code}): could not play ${video.currentSrc || video.src}`);
+        });
+
+        // ---------------------------------------------------------------------
+        // Background video starts with sound
+        //
+        // Browsers usually refuse to autoplay with sound before the viewer has clicked or
+        // pressed a key on the page. So: try with sound; if that is refused, play muted and
+        // turn the sound on at the viewer's first click or key press anywhere on the page.
+        // ---------------------------------------------------------------------
+        let startingBackground = false;   // true while trying to start: its pauses are not the viewer's
+
+        async function startBackgroundWithSound() {
+            startingBackground = true;
+            try {
+                video.muted = false;
+                await video.play();
+                console.log("Background video playing with sound");
+            } catch (err) {
+                if (err.name !== "NotAllowedError") {
+                    console.warn(`Background video could not start: ${err.message}`);
+                    return;
+                }
+                video.muted = true;
+                armBackgroundUnmute();
+                try {
+                    await video.play();
+                    console.warn("Browser blocked autoplay with sound: background video playing muted; " +
+                        "sound turns on at the first click or key press on the page");
+                } catch (err2) {
+                    console.warn(`Autoplay blocked: ${err2.message} — press play to start`);
+                }
+            } finally {
+                startingBackground = false;
+            }
+        }
+
+        let unmuteArmed = false;
+        function armBackgroundUnmute() {
+            if (unmuteArmed) return;
+            unmuteArmed = true;
+            const unmute = () => {
+                document.removeEventListener("pointerdown", unmute, true);
+                document.removeEventListener("keydown", unmute, true);
+                unmuteArmed = false;
+                if (bgMutedByAd) {
+                    bgWasMuted = false;     // a tile video is playing: unmute when it is gone
+                } else {
+                    video.muted = false;
+                }
+                console.log("Background video sound turned on");
+            };
+            document.addEventListener("pointerdown", unmute, true);
+            document.addEventListener("keydown", unmute, true);
+        }
+
+        // Background video paused (by the viewer) → load the multimedia tile
+        video.addEventListener("pause", () => {
+            if (startingBackground) return;
+            if (!video.ended && !video.error) getTilesBtn.click();
+        });
+
+        // Playback resumes → remove the tile
+        const clickClearOnPlay = () => {
+            if (!video.paused) clearTilesBtn.click();
+        };
+        video.addEventListener("play", clickClearOnPlay);
+        video.addEventListener("playing", clickClearOnPlay);
+
+        // ---------------------------------------------------------------------
+        // TV → player mapping
+        //
+        // Each tile (image and video) has its own position and scale, in 1920x1080 TV pixels.
+        // TV_TO_PLAYER = 1024 / 1920 converts them into the 1024x576 player.
+        //  - The image is scaled with a CSS transform (plain DOM clicks still line up).
+        //  - The video box is sized in real pixels and IMA is told the new size, so the
+        //    ad video and its click area line up.
+        // ---------------------------------------------------------------------
+        function controlSet(prefix) {
+            return {
+                vInput: document.getElementById(`${prefix}_vpos_value`),
+                vSlider: document.getElementById(`${prefix}_vertical_pos`),
+                hInput: document.getElementById(`${prefix}_hpos_value`),
+                hSlider: document.getElementById(`${prefix}_horizontal_pos`),
+                sInput: document.getElementById(`${prefix}_scale_value`),
+                sSlider: document.getElementById(`${prefix}_tiles_scale`)
+            };
+        }
+
+        // Tile state: size in TV px, and its controls
+        const tiles = {
+            image: { w: DEFAULT_IMG.w, h: DEFAULT_IMG.h, ctl: controlSet("img"), apply: applyImageTile },
+            video: { w: DEFAULT_VID.w, h: DEFAULT_VID.h, ctl: controlSet("vid"), apply: applyVideoTile }
+        };
+
+        function readCtl(ctl) {
+            const s = parseFloat(ctl.sSlider.value);
+            return {
+                x: parseInt(ctl.hSlider.value, 10) || 0,
+                y: parseInt(ctl.vSlider.value, 10) || 0,
+                scale: isNaN(s) ? 1 : s
+            };
+        }
+
+        function applyImageTile() {
+            const t = tiles.image;
+            const { x, y, scale } = readCtl(t.ctl);
+            imageTile.style.left = (x * TV_TO_PLAYER) + "px";
+            imageTile.style.top = (y * TV_TO_PLAYER) + "px";
+            imageTile.style.transform = `scale(${scale * TV_TO_PLAYER})`;
+            const img = imageTile.querySelector("img");
+            if (img) {
+                img.style.width = t.w + "px";
+                img.style.height = t.h + "px";
+            }
+        }
+
+        // Video tile size in player pixels for the current Scale
+        function videoPlayerSize() {
+            const t = tiles.video;
+            const { scale } = readCtl(t.ctl);
+            return {
+                w: Math.max(1, Math.round(t.w * scale * TV_TO_PLAYER)),
+                h: Math.max(1, Math.round(t.h * scale * TV_TO_PLAYER)),
+                scale
+            };
+        }
+
+        function applyVideoTile() {
+            const { x, y } = readCtl(tiles.video.ctl);
+            const { w, h } = videoPlayerSize();
+            videoTile.style.left = (x * TV_TO_PLAYER) + "px";
+            videoTile.style.top = (y * TV_TO_PLAYER) + "px";
+            videoTile.style.width = w + "px";
+            videoTile.style.height = h + "px";
+            document.getElementById("adControls").classList.toggle("compact", w < 300);
+            if (adsManager) adsManager.resize(w, h, google.ima.ViewMode.NORMAL);
+        }
+
+        function setTile(name, x, y, s) {
+            const c = tiles[name].ctl;
+            c.hSlider.value = x; c.hInput.value = x;
+            c.vSlider.value = y; c.vInput.value = y;
+            c.sSlider.value = s; c.sInput.value = Number(s).toFixed(5);
+            tiles[name].apply();
+        }
+
+        // "Default Values": video at the top-left at real size, image bottom-centre at real size
+        function defaultPlacement() {
+            const im = tiles.image;
+            setTile("video", 0, 0, 1);
+            setTile("image",
+                Math.round((TV_W - im.w) / 2),
+                Math.max(0, TV_H - im.h - IMG_BOTTOM_MARGIN),
+                1);
+        }
+
+        // Wire sliders ↔ text fields for both tiles
+        for (const t of Object.values(tiles)) {
+            const c = t.ctl;
+            [c.vSlider, c.hSlider, c.sSlider].forEach((slider) => {
+                slider.addEventListener("input", () => {
+                    c.vInput.value = c.vSlider.value;
+                    c.hInput.value = c.hSlider.value;
+                    c.sInput.value = parseFloat(c.sSlider.value).toFixed(5);
+                    t.apply();
+                });
+            });
+            [[c.vInput, c.vSlider], [c.hInput, c.hSlider], [c.sInput, c.sSlider]].forEach(([field, slider]) => {
+                field.addEventListener("input", () => {
+                    const v = parseFloat(field.value);
+                    if (!isNaN(v) && v >= parseFloat(slider.min) && v <= parseFloat(slider.max)) {
+                        slider.value = v;
+                        t.apply();
+                    }
+                });
+            });
+        }
+
+        document.getElementById("reset_values").addEventListener("click", (e) => {
+            e.preventDefault();
+            defaultPlacement();
+        });
+
+        // Size (TV px) from two query parameters, e.g. img_w / img_h; null if missing
+        function urlSize(urlStr, wKey, hKey) {
+            try {
+                const p = new URL(urlStr).searchParams;
+                const w = parseInt(p.get(wKey), 10), h = parseInt(p.get(hKey), 10);
+                return w > 0 && h > 0 ? { w, h } : null;
+            } catch {
+                return null;
+            }
+        }
+
+        // Image size from the Tiles URL: img_w/img_h, else w/h
+        const imageSizeFromUrl = (u) => urlSize(u, "img_w", "img_h") ?? urlSize(u, "w", "h");
+
+        // Video size from the Tiles URL: vid_w/vid_h, else sizes=WxH
+        function videoSizeFromUrl(u) {
+            const s = urlSize(u, "vid_w", "vid_h");
+            if (s) return s;
+            try {
+                const m = /^(\d+)x(\d+)$/i.exec(new URL(u).searchParams.get("sizes") ?? "");
+                return m ? { w: parseInt(m[1], 10), h: parseInt(m[2], 10) } : null;
+            } catch {
+                return null;
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Multimedia native ad + trackers (OpenRTB Native 1.2: image asset + video asset with VAST)
+        //
+        //   Moment                            What fires                                  Sent by
+        //   --------------------------------  ------------------------------------------  -------
+        //   Bid response received             bid.nurl (win notice), if present           page
+        //   First creative on screen          native.imptrackers[], eventtrackers event 1 page
+        //   (image loaded, or video started)  (any that equal a VAST <Impression> URL
+        //                                     are left to IMA so they are not counted
+        //                                     twice; if the video then fails before its
+        //                                     impression, the page sends them instead)
+        //                                     bid.burl (billing notice), if present       page
+        //   Video starts (IMA IMPRESSION)     VAST <Impression> URLs                      IMA
+        //   Start / quartiles / complete      VAST <Tracking> URLs                        IMA
+        //   >= 50% visible for 1s             eventtrackers event 2                       page
+        //   100% visible for 1s               eventtrackers event 3                       page
+        //     (events 2 and 3: the better of image and video visibility)
+        //   >= 50% of video visible for 2s    eventtrackers event 4                       page
+        //   Image clicked (mouse / OK key)    image + native link.clicktrackers[],        page
+        //                                     click-pixel eventtrackers, opens link.url
+        //   Video clicked (IMA CLICK)         VAST <ClickTracking>, opens <ClickThrough>  IMA
+        //                                     video + native link.clicktrackers[],        page
+        //                                     click-pixel eventtrackers
+        //
+        // Visibility is measured against the clipped 1024x576 player window. The part of the
+        // video covered by the image (which sits on top) does not count as visible video.
+        // SpringServe puts its click pixel (event=js_click) under event 3; it is fired on click,
+        // not as 100% viewability.
+        //
+        // "Fire trackers" off: the page sends nothing, and the tracking URLs are removed from the
+        // VAST before it goes to IMA, so IMA sends nothing either. Everything is still logged.
+        // ---------------------------------------------------------------------
+        const EVENT_NAMES = { 1: "impression", 2: "viewable-mrc50", 3: "viewable-mrc100", 4: "viewable-video50" };
+        const VIEW_RULES = [
+            { event: 2, ratio: 0.5, ms: 1000, on: "ad" },      // MRC display: 50% of pixels, 1 continuous second
+            { event: 3, ratio: 0.99, ms: 1000, on: "ad" },     // 100% of pixels, 1 continuous second
+            { event: 4, ratio: 0.5, ms: 2000, on: "video" }    // MRC video: 50% of pixels, 2 continuous seconds
+        ];
+        const VIEW_POLL_MS = 100;
+        const CLICK_PIXEL = /[?&]event=(js_)?click(&|$)/i;
+
+        // IMA ad event → VAST <Tracking event="..."> names it sends
+        const IMA_TO_VAST = {
+            STARTED: ["creativeView", "start"],
+            FIRST_QUARTILE: ["firstQuartile"],
+            MIDPOINT: ["midpoint"],
+            THIRD_QUARTILE: ["thirdQuartile"],
+            COMPLETE: ["complete"],
+            PAUSED: ["pause"],
+            RESUMED: ["resume"],
+            SKIPPED: ["skip"],
+            VOLUME_MUTED: ["mute"]
+        };
+
+        const fireTrackersToggle = document.getElementById("fire-trackers");
+        const trackerLog = document.getElementById("trackerLog");
+        const trackerLogWrap = document.getElementById("trackerLogWrap");
+        document.getElementById("clear_log").addEventListener("click", () => trackerLog.replaceChildren());
+
+        let currentAd = null;   // tile on screen and its tracking state
+        let inflight = null;    // AbortController of the pending tiles request
+        let requestSeq = 0;     // bumps on every load/unload so late responses are ignored
+
+        // IMA objects: one display container and loader for the page, one ads manager per ad
+        let adDisplayContainer = null;
+        let adsLoader = null;
+        let adsManager = null;
+
+        // Add a row to the tracker log; returns a function that updates the Result cell
+        function logTracker(moment, url, result) {
+            const now = new Date();
+            const time = now.toLocaleTimeString("en-GB", { hour12: false }) + "." + String(now.getMilliseconds()).padStart(3, "0");
+            const row = trackerLog.insertRow();
+            row.insertCell().textContent = time;
+            row.insertCell().textContent = moment;
+            const urlCell = row.insertCell();
+            const urlDiv = document.createElement("div");
+            urlDiv.className = "url text-truncate";
+            urlDiv.textContent = url || "—";
+            urlDiv.title = url || "";
+            urlCell.appendChild(urlDiv);
+            const resultCell = row.insertCell();
+            resultCell.textContent = result;
+            trackerLogWrap.scrollTop = trackerLogWrap.scrollHeight;
+            console.log(`[tracker] ${time} ${moment}: ${result}${url ? " → " + url : ""}`);
+            return (text) => {
+                resultCell.textContent = text;
+                console.log(`[tracker] ${moment}: ${text}${url ? " → " + url : ""}`);
+            };
+        }
+
+        // Replace standard OpenRTB auction macros, e.g. ${AUCTION_PRICE}
+        function expandMacros(url, ad) {
+            const values = {
+                AUCTION_ID: ad.auctionId,
+                AUCTION_BID_ID: ad.bid.id,
+                AUCTION_IMP_ID: ad.bid.impid,
+                AUCTION_SEAT_ID: ad.seat,
+                AUCTION_AD_ID: ad.bid.adid,
+                AUCTION_PRICE: ad.bid.price,
+                AUCTION_CURRENCY: ad.currency
+            };
+            return url.replace(/\$\{(AUCTION_[A-Z_]+)\}/g, (macro, name) =>
+                values[name] != null ? encodeURIComponent(values[name]) : macro);
+        }
+
+        // Send one tracker from the page. method 1 = image pixel, method 2 = JavaScript tag
+        function fireTracker(ad, moment, url, method = 1) {
+            if (!url) return;
+            url = expandMacros(url, ad);
+            if (!fireTrackersToggle.checked) {
+                logTracker(moment, url, "not sent (Fire trackers is off)");
+                return;
+            }
+            const update = logTracker(moment, url, "sending…");
+            if (method === 2) {
+                const s = document.createElement("script");
+                s.async = true;
+                s.onload = () => update("sent (JS loaded)");
+                s.onerror = () => update("FAILED (JS did not load)");
+                s.src = url;
+                ad.scripts.push(s);
+                document.body.appendChild(s);
+                return;
+            }
+            // Pixel: a no-cors GET (no preflight, no custom headers, cookies sent), cache "no-store"
+            // so repeats really go out. The reply is opaque: check the Network tab for its status.
+            fetch(url, { mode: "no-cors", cache: "no-store", credentials: "include", keepalive: true })
+                .then(() => update("sent"))
+                .catch((err) => update(`FAILED (network error / blocked: ${err.message})`));
+        }
+
+        // Log VAST URLs that IMA sends itself (we can't see IMA's requests, only the moment)
+        function logVastTrackers(ad, moment, urls) {
+            for (const url of urls) {
+                logTracker(moment, url, ad.vastTrackersSent
+                    ? "sent by IMA"
+                    : "not sent (Fire trackers was off when the ad loaded)");
+            }
+        }
+
+        // Same tracker as a VAST <Impression>? SpringServe sends the native copy with extra
+        // parameters on the end (e.g. "&_pi=1&_j="), so compare the start of the URL.
+        const sameAsVastImpression = (ad, url) =>
+            ad.vast.impressions.some(v => url === v || url.startsWith(v + "&") || url.startsWith(v + "#"));
+
+        // Will IMA still send the VAST <Impression>? (video present, not failed, not yet fired)
+        const imaWillSendImpression = (ad) =>
+            !!ad.videoAsset && ad.vastTrackersSent && !ad.videoFailed && !ad.fired.has("vastImpression");
+
+        const isClickPixel = (et) => CLICK_PIXEL.test(et.url ?? "");
+
+        // Native impression tracker: left to IMA if it duplicates the VAST <Impression>
+        function fireNativeImpression(ad, label, url, method = 1) {
+            if (url && sameAsVastImpression(ad, url) && imaWillSendImpression(ad)) {
+                ad.deferredImp.push({ label, url, method });
+                logTracker(label, url, "left to IMA (same as the VAST <Impression>)");
+                return;
+            }
+            fireTracker(ad, label, url, method);
+        }
+
+        // Fire every eventtracker for one event type (1 = impression, 2 = mrc50, 3 = mrc100, 4 = video50)
+        function fireEventTrackers(ad, event) {
+            const label = `event ${event} (${EVENT_NAMES[event] ?? "custom"})`;
+            for (const et of ad.native.eventtrackers ?? []) {
+                if (et.event !== event || isClickPixel(et)) continue;
+                if (et.method !== 1 && et.method !== 2) {
+                    logTracker(label, et.url, `not sent (method ${et.method} not supported)`);
+                } else if (event === 1) {
+                    fireNativeImpression(ad, label, et.url, et.method);
+                } else {
+                    fireTracker(ad, label, et.url, et.method);
+                }
+            }
+        }
+
+        // First creative of the multimedia ad is on screen: one native impression
+        function onImpression(ad, source) {
+            if (ad !== currentAd || ad.fired.has("impression")) return;
+            ad.fired.add("impression");
+            startTicker(ad.tickerText);
+            logTracker("impression", "", `first creative on screen: ${source}`);
+            for (const url of ad.native.imptrackers ?? []) fireNativeImpression(ad, "impression (imptrackers)", url);
+            fireEventTrackers(ad, 1);
+            if (ad.bid.burl) fireTracker(ad, "billing (burl)", ad.bid.burl);
+        }
+
+        // Video failed before IMA sent its impression: the page sends the ones it held back
+        function releaseDeferredImpressions(ad) {
+            const list = ad.deferredImp.splice(0);
+            for (const d of list) fireTracker(ad, `${d.label} — video did not play`, d.url, d.method);
+        }
+
+        // ---------------------------------------------------------------------
+        // Viewability: polled geometry against the clipped player window
+        // ---------------------------------------------------------------------
+        function intersect(a, b) {
+            const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right);
+            const top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom);
+            return right > left && bottom > top ? { left, right, top, bottom } : null;
+        }
+        const area = (r) => r ? (r.right - r.left) * (r.bottom - r.top) : 0;
+
+        function visibleRatios(ad) {
+            if (document.hidden) return { image: 0, video: 0 };
+            const box = contentBox.getBoundingClientRect();
+            const imgEl = ad.imgShown ? ad.img : null;
+            const imgRect = imgEl ? imgEl.getBoundingClientRect() : null;
+
+            let image = 0;
+            if (imgRect && area(imgRect) > 0) image = area(intersect(imgRect, box)) / area(imgRect);
+
+            let video = 0;
+            if (ad.videoShown) {
+                const vRect = videoTile.getBoundingClientRect();
+                if (area(vRect) > 0) {
+                    const onScreen = intersect(vRect, box);
+                    // the image is on top: the part it covers is not visible video
+                    const covered = onScreen && imgRect ? area(intersect(onScreen, imgRect)) : 0;
+                    video = Math.max(0, area(onScreen) - covered) / area(vRect);
+                }
+            }
+            return { image, video };
+        }
+
+        function startViewability(ad) {
+            if (ad.viewTimer) return;
+            const tracked = new Set((ad.native.eventtrackers ?? []).filter(et => !isClickPixel(et)).map(et => et.event));
+            const rules = VIEW_RULES.filter(r => tracked.has(r.event));
+            if (!rules.length) return;
+            const since = {};
+            ad.viewTimer = setInterval(() => {
+                if (ad !== currentAd) return;
+                const { image, video } = visibleRatios(ad);
+                const now = performance.now();
+                for (const r of rules) {
+                    const key = "view" + r.event;
+                    if (ad.fired.has(key)) continue;
+                    const ratio = r.on === "video" ? video : Math.max(image, video);
+                    if (ratio >= r.ratio) {
+                        since[key] ??= now;
+                        if (now - since[key] >= r.ms) {
+                            ad.fired.add(key);
+                            fireEventTrackers(ad, r.event);
+                        }
+                    } else {
+                        delete since[key];   // dropped below the threshold: restart the clock
+                    }
+                }
+                if (rules.every(r => ad.fired.has("view" + r.event))) {
+                    clearInterval(ad.viewTimer);
+                    ad.viewTimer = null;
+                }
+            }, VIEW_POLL_MS);
+        }
+
+        // ---------------------------------------------------------------------
+        // Clicks
+        // ---------------------------------------------------------------------
+        function fireClickTrackers(ad, moment, asset) {
+            const trackers = new Set([
+                ...(asset?.link?.clicktrackers ?? []),
+                ...(ad.native.link?.clicktrackers ?? [])
+            ]);
+            for (const url of trackers) fireTracker(ad, `${moment} (clicktrackers)`, url);
+            for (const et of ad.native.eventtrackers ?? []) {
+                if (isClickPixel(et)) fireTracker(ad, `${moment} (eventtracker ${et.event}: click pixel)`, et.url, et.method);
+            }
+        }
+
+        // Image clicked (mouse, or OK / Enter on a remote): trackers, then landing page in a new tab
+        function onImageClick(ad) {
+            if (ad !== currentAd) return;
+            ad.clicks++;
+            const moment = `click #${ad.clicks} image`;
+            fireClickTrackers(ad, moment, ad.imgAsset);
+            const dest = ad.imgAsset.link?.url || ad.native.link?.url;   // asset link overrides the ad's link
+            if (dest) {
+                const url = expandMacros(dest, ad);
+                logTracker(`${moment} (landing page)`, url, "opened in new tab");
+                window.open(url, "_blank", "noopener");
+            } else {
+                logTracker(`${moment} (landing page)`, "", "none — link.url is empty");
+            }
+        }
+
+        // Video clicked (IMA has already sent the VAST click trackers and opened the ClickThrough)
+        function onVideoClick(ad) {
+            if (ad !== currentAd) return;
+            ad.clicks++;
+            const moment = `click #${ad.clicks} video`;
+            logVastTrackers(ad, `${moment} (VAST ClickTracking)`, ad.vast.clickTracking);
+            fireClickTrackers(ad, moment, ad.videoAsset);
+            const dest = ad.vast.clickThrough || ad.videoAsset.link?.url || ad.native.link?.url;
+            logTracker(`${moment} (landing page)`, dest ?? "",
+                ad.vast.clickThrough ? "opened by IMA (VAST ClickThrough)" : "none — VAST has no ClickThrough");
+        }
+
+        // ---------------------------------------------------------------------
+        // Bid response
+        // ---------------------------------------------------------------------
+
+        // Pick the first bid whose native ad has an image asset and/or a video asset with VAST
+        function parseNativeResponse(data) {
+            for (const seatbid of data.seatbid ?? []) {
+                for (const bid of seatbid.bid ?? []) {
+                    if (!bid.adm) continue;
+                    let adm;
+                    try {
+                        adm = typeof bid.adm === "string" ? JSON.parse(bid.adm) : bid.adm;
+                    } catch (e) {
+                        console.error(`Bid ${bid.id}: adm is not valid JSON`, e, bid.adm);
+                        continue;
+                    }
+                    const native = adm.native ?? adm;   // Native 1.2 allows the fields with or without the "native" wrapper
+                    const assets = native.assets ?? [];
+                    const imgAsset = assets.find(a => a.img?.url) ?? null;
+                    const videoAsset = assets.find(a => a.video?.vasttag) ?? null;
+                    if (!imgAsset && !videoAsset) {
+                        console.warn(`Bid ${bid.id}: no image asset and no video asset with a VAST tag`, native);
+                        continue;
+                    }
+                    return {
+                        auctionId: data.id,
+                        currency: data.cur ?? "USD",
+                        seat: seatbid.seat,
+                        bid,
+                        native,
+                        imgAsset,
+                        videoAsset,
+                        vastXml: videoAsset ? String(videoAsset.video.vasttag).trim() : "",
+                        tickerText: assets.map(a => String(a.data?.value ?? "").trim()).find(Boolean) ?? ""
+                    };
+                }
+            }
+            return null;
+        }
+
+        const EMPTY_VAST = {
+            doc: null, adTitle: "", duration: "", impressions: [], tracking: {},
+            clickThrough: "", clickTracking: [], mediaUrl: "", mediaW: null, mediaH: null, isWrapper: false
+        };
+
+        // Read the VAST so the log can show which URLs IMA sends, and when
+        function parseVast(xml) {
+            const doc = new DOMParser().parseFromString(xml, "text/xml");
+            if (doc.querySelector("parsererror")) throw new Error("VAST is not valid XML");
+            const text = (el) => (el?.textContent || "").trim();
+            const tracking = {};
+            for (const t of doc.querySelectorAll("Linear TrackingEvents Tracking")) {
+                const ev = t.getAttribute("event");
+                (tracking[ev] ??= []).push(text(t));
+            }
+            const media = doc.querySelector("Linear MediaFile");
+            return {
+                doc,
+                adTitle: text(doc.querySelector("AdTitle")),
+                duration: text(doc.querySelector("Linear Duration")),
+                impressions: [...doc.querySelectorAll("Impression")].map(text).filter(Boolean),
+                tracking,
+                clickThrough: text(doc.querySelector("VideoClicks ClickThrough")),
+                clickTracking: [...doc.querySelectorAll("VideoClicks ClickTracking")].map(text).filter(Boolean),
+                mediaUrl: media ? text(media) : "",
+                mediaW: media ? parseInt(media.getAttribute("width"), 10) || null : null,
+                mediaH: media ? parseInt(media.getAttribute("height"), 10) || null : null,
+                isWrapper: !!doc.querySelector("Wrapper")
+            };
+        }
+
+        // VAST with every tracking URL removed (used when Fire trackers is off)
+        function vastWithoutTrackers(doc) {
+            const copy = doc.cloneNode(true);
+            copy.querySelectorAll("Impression, Tracking, ClickTracking, Error, ViewableImpression")
+                .forEach(el => el.remove());
+            return new XMLSerializer().serializeToString(copy);
+        }
+
+        // ---------------------------------------------------------------------
+        // Scrolling text (native data asset): right to left across the top of the TV, repeating.
+        // Starts when the first creative is on screen and stays until the ad is unloaded.
+        // No text in the ad → nothing is added to the page.
+        // ---------------------------------------------------------------------
+        const TICKER_SPEED = 120;   // player pixels per second
+
+        function startTicker(text) {
+            stopTicker();
+            if (!text) return;
+            const bar = document.createElement("div");
+            bar.id = "adTicker";
+            const span = document.createElement("span");
+            span.textContent = text;
+            bar.appendChild(span);
+            contentBox.appendChild(bar);
+            const from = bar.clientWidth, to = -span.offsetWidth;
+            span.animate(
+                [{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }],
+                { duration: (from - to) / TICKER_SPEED * 1000, iterations: Infinity, easing: "linear" });
+        }
+
+        function stopTicker() {
+            document.getElementById("adTicker")?.remove();
+        }
+
+        // ---------------------------------------------------------------------
+        // Tile image (highest priority layer)
+        // ---------------------------------------------------------------------
+        function renderImage(ad) {
+            const a = ad.imgAsset.img;
+            const img = document.createElement("img");
+            ad.img = img;
+            ad.imgState = "loading";
+            img.alt = "Advertisement";
+            img.tabIndex = 0;   // focusable, so a remote's OK key can click it
+
+            img.onload = () => {
+                if (ad !== currentAd) return;
+                // No size in the bid or the URL: the image's own size is its TV-pixel size
+                if (!ad.imgSizeKnown) {
+                    tiles.image.w = img.naturalWidth || DEFAULT_IMG.w;
+                    tiles.image.h = img.naturalHeight || DEFAULT_IMG.h;
+                }
+                applyImageTile();
+                ad.imgState = "shown";
+                ad.imgShown = true;
+                logTracker("render", img.src, `tile image shown · ${tiles.image.w}x${tiles.image.h} TV px`);
+                onImpression(ad, "tile image");
+                startViewability(ad);
+            };
+            img.onerror = () => {
+                if (ad !== currentAd) return;
+                ad.imgState = "failed";
+                imageTile.replaceChildren();
+                logTracker("render", img.src, "tile image failed to load");
+                if (!ad.videoAsset || ad.videoFailed) {
+                    logTracker("render", "", "nothing left to show — no impression fired");
+                    unloadAd();
+                }
+            };
+            img.addEventListener("click", () => onImageClick(ad));
+            img.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onImageClick(ad);
+                }
+            });
+            img.src = a.url;
+            imageTile.replaceChildren(img);
+            applyImageTile();
+        }
+
+        // ---------------------------------------------------------------------
+        // Tile video (medium priority layer) via IMA
+        // ---------------------------------------------------------------------
+
+        // Set up IMA once (needs the IMA SDK script to have loaded)
+        function ensureIma() {
+            if (typeof google === "undefined" || !google.ima) {
+                throw new Error("Google IMA SDK did not load (blocked by an ad blocker or no network?)");
+            }
+            if (adsLoader) return;
+            adDisplayContainer = new google.ima.AdDisplayContainer(videoAdContainer);
+            adDisplayContainer.initialize();
+            adsLoader = new google.ima.AdsLoader(adDisplayContainer);
+            adsLoader.getSettings().setVpaidMode(google.ima.ImaSdkSettings.VpaidMode.ENABLED);
+            adsLoader.addEventListener(google.ima.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, onAdsManagerLoaded, false);
+            adsLoader.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onAdError, false);
+        }
+
+        function playVideo(ad) {
+            ensureIma();
+            const { w, h } = videoPlayerSize();
+            const adsRequest = new google.ima.AdsRequest();
+            if (ad.vastIsUrl) {
+                adsRequest.adTagUrl = ad.vastXml;   // vasttag holds a VAST URL instead of XML
+            } else {
+                adsRequest.adsResponse = ad.vastTrackersSent ? ad.vastXml : vastWithoutTrackers(ad.vast.doc);
+            }
+            adsRequest.linearAdSlotWidth = w;
+            adsRequest.linearAdSlotHeight = h;
+            adsRequest.nonLinearAdSlotWidth = w;
+            adsRequest.nonLinearAdSlotHeight = h;
+            adsRequest.setAdWillAutoPlay(true);
+            adsRequest.setAdWillPlayMuted(adVolume === 0);
+            adsLoader.requestAds(adsRequest, { seq: ad.seq });
+        }
+
+        function onAdsManagerLoaded(e) {
+            const ad = currentAd;
+            if (!ad || e.getUserRequestContext()?.seq !== ad.seq) return;   // unloaded or replaced
+            // IMA plays the ad in its own video element; the background video is not touched
+            adsManager = e.getAdsManager(document.createElement("video"));
+            const T = google.ima.AdEvent.Type;
+
+            adsManager.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onAdError);
+            adsManager.addEventListener(T.STARTED, (ev) => {
+                if (ad !== currentAd) return;
+                videoTile.style.visibility = "visible";
+                ad.videoShown = true;
+                muteBackgroundForAd();
+                showAdControls(ev.getAd?.());
+                startViewability(ad);
+            });
+            adsManager.addEventListener(T.PAUSED, () => {
+                if (ad !== currentAd) return;
+                adIsPaused = true;      // also when IMA pauses on an ad click
+                renderPlayUi();
+            });
+            adsManager.addEventListener(T.RESUMED, () => {
+                if (ad !== currentAd) return;
+                adIsPaused = false;
+                renderPlayUi();
+                flashControls();
+            });
+            // Volume changed (by the bar, the switch, or IMA itself): keep the UI in step,
+            // and log the VAST unmute trackers IMA sends when going from silent to audible
+            let prevVolume = adVolume;
+            const onVolume = () => {
+                if (ad !== currentAd || !adsManager) return;
+                const v = adsManager.getVolume();
+                if (prevVolume === 0 && v > 0) {
+                    const urls = ad.vast.tracking.unmute ?? [];
+                    if (urls.length) logVastTrackers(ad, "unmute (VAST)", urls);
+                }
+                prevVolume = v;
+                adVolume = v;
+                if (v > 0) lastAudible = v;
+                renderVolumeUi();
+            };
+            adsManager.addEventListener(T.VOLUME_CHANGED, onVolume);
+            adsManager.addEventListener(T.VOLUME_MUTED, onVolume);
+            adsManager.addEventListener(T.IMPRESSION, () => {
+                if (ad !== currentAd) return;
+                ad.fired.add("vastImpression");
+                ad.deferredImp.length = 0;   // IMA sent them
+                logVastTrackers(ad, "impression (VAST)", ad.vast.impressions);
+                onImpression(ad, "tile video");
+            });
+            adsManager.addEventListener(T.CLICK, () => onVideoClick(ad));
+            for (const name of Object.keys(IMA_TO_VAST)) {
+                if (!T[name]) continue;
+                adsManager.addEventListener(T[name], () => {
+                    if (ad !== currentAd) return;
+                    for (const ev of IMA_TO_VAST[name]) {
+                        const urls = ad.vast.tracking[ev] ?? [];
+                        if (urls.length) logVastTrackers(ad, `${ev} (VAST)`, urls);
+                    }
+                });
+            }
+            adsManager.addEventListener(T.ALL_ADS_COMPLETED, () => {
+                if (ad !== currentAd) return;
+                ad.videoDone = true;
+                removeVideoTile(ad);
+                if (ad.imgShown || ad.imgState === "loading") {
+                    logTracker("video finished", "", "tile video removed — tile image stays");
+                } else {
+                    logTracker("video finished", "", "all ads completed — tile removed");
+                    unloadAd();
+                }
+            });
+
+            try {
+                const { w, h } = videoPlayerSize();
+                adsManager.init(w, h, google.ima.ViewMode.NORMAL);
+                adsManager.setVolume(adVolume);
+                adsManager.start();
+            } catch (err) {
+                videoFailed(ad, `IMA could not start the video: ${err.message}`);
+            }
+        }
+
+        function onAdError(e) {
+            const ctx = e.getUserRequestContext?.();
+            const ad = currentAd;
+            if (!ad || (ctx && ctx.seq !== ad.seq)) return;   // error from an old request
+            const err = e.getError?.();
+            const msg = err ? `IMA error ${err.getErrorCode()}: ${err.getMessage()}` : "IMA error";
+
+            // The browser would not start the video with sound (no click on the page yet):
+            // play it once more muted; the viewer can unmute it from the bar
+            const AUTOPLAY_DISALLOWED = google.ima.AdError?.ErrorCode?.AUTOPLAY_DISALLOWED ?? 1205;
+            if (err?.getErrorCode() === AUTOPLAY_DISALLOWED && adVolume > 0 && !ad.autoplayRetried
+                && !ad.fired.has("vastImpression")) {
+                ad.autoplayRetried = true;
+                logTracker("render", ad.vast.mediaUrl,
+                    "browser blocked autoplay with sound — playing the tile video muted (unmute from the bar)");
+                if (adsManager) {
+                    adsManager.destroy();
+                    adsManager = null;
+                }
+                setAdVolume(0);
+                try {
+                    playVideo(ad);
+                    return;
+                } catch (retryErr) {
+                    videoFailed(ad, retryErr.message);
+                    return;
+                }
+            }
+
+            console.error(msg, err);
+            videoFailed(ad, msg);
+        }
+
+        // The tile video could not play: keep the image if there is one
+        function videoFailed(ad, msg) {
+            if (ad !== currentAd || ad.videoFailed) return;
+            ad.videoFailed = true;
+            removeVideoTile(ad);
+            if (!ad.fired.has("vastImpression")) releaseDeferredImpressions(ad);
+            if (ad.imgShown || ad.imgState === "loading") {
+                logTracker("render", ad.vast.mediaUrl, `${msg} — tile video removed, tile image stays`);
+            } else {
+                logTracker("render", ad.vast.mediaUrl, `${msg} — nothing left to show`);
+                unloadAd();
+            }
+        }
+
+        function removeVideoTile(ad) {
+            if (ad) ad.videoShown = false;
+            hideAdControls();
+            restoreBackgroundAudio();
+            if (adsManager) {
+                adsManager.destroy();
+                adsManager = null;
+            }
+            videoTile.style.visibility = "hidden";
+        }
+
+        // ---------------------------------------------------------------------
+        // Tile video player controls (overlay on the video tile)
+        //
+        // IMA plays the ad in its own <video> with no browser controls, so the page draws its
+        // own bar and drives IMA through the ads manager: pause() / resume() / setVolume().
+        // The bar and the "Mute ad" switch under the TV stay in step.
+        // ---------------------------------------------------------------------
+        const adControls = document.getElementById("adControls");
+        const adPlayPauseBtn = document.getElementById("adPlayPause");
+        const adMuteBtn = document.getElementById("adMuteBtn");
+        const adVolumeSlider = document.getElementById("adVolume");
+        const adProgressFill = document.getElementById("adProgressFill");
+        const adTimeLabel = document.getElementById("adTime");
+
+        const ICONS = {
+            play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+            pause: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+            volume: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg>',
+            muted: '<svg viewBox="0 0 24 24"><path d="M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63zM19 12c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12a9 9 0 0 0-7-8.77v2.06A7 7 0 0 1 19 12zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a9 9 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg>'
+        };
+
+        let adVolume = 0;           // volume the ad is at now (0–1)
+        let lastAudible = 1;        // volume to go back to on unmute
+        let adIsPaused = false;
+        let progressTimer = null;
+        let showTimer = null;
+        let currentImaAd = null;    // google.ima.Ad of the playing video (for its duration)
+
+        const fmtTime = (s) => {
+            s = Math.max(0, Math.round(s || 0));
+            return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+        };
+
+        // Show the bar for a few seconds (it also shows on hover and while paused)
+        function flashControls() {
+            adControls.classList.add("show");
+            clearTimeout(showTimer);
+            showTimer = setTimeout(() => adControls.classList.remove("show"), 3000);
+        }
+
+        function renderVolumeUi() {
+            const muted = adVolume === 0;
+            adMuteBtn.innerHTML = muted ? ICONS.muted : ICONS.volume;
+            adMuteBtn.title = adMuteBtn.ariaLabel = muted ? "Unmute" : "Mute";
+            adVolumeSlider.value = adVolume;
+            adMutedToggle.checked = muted;
+        }
+
+        function renderPlayUi() {
+            adPlayPauseBtn.innerHTML = adIsPaused ? ICONS.play : ICONS.pause;
+            adPlayPauseBtn.title = adPlayPauseBtn.ariaLabel = adIsPaused ? "Play" : "Pause";
+            adControls.classList.toggle("paused", adIsPaused);
+        }
+
+        function renderProgress() {
+            if (!adsManager) return;
+            const remaining = adsManager.getRemainingTime();
+            const duration = currentImaAd?.getDuration?.() ?? -1;
+            if (duration > 0 && remaining >= 0) {
+                const played = Math.min(duration, duration - remaining);
+                adProgressFill.style.width = (played / duration * 100) + "%";
+                adTimeLabel.textContent = `${fmtTime(played)} / ${fmtTime(duration)}`;
+            } else if (remaining >= 0) {
+                adTimeLabel.textContent = `-${fmtTime(remaining)}`;
+            }
+        }
+
+        // Set the ad volume (0–1) from any control; the page remembers it for the next ad
+        function setAdVolume(v) {
+            v = Math.min(1, Math.max(0, Number(v) || 0));
+            adVolume = v;
+            if (v > 0) lastAudible = v;
+            if (adsManager) adsManager.setVolume(v);
+            renderVolumeUi();
+        }
+
+        // ---------------------------------------------------------------------
+        // Background video audio while the tile video plays
+        //
+        // The tile video starts → the background video is muted.
+        // The tile video finishes, fails or is unloaded → its sound goes back to how it was
+        // before the ad (unmuted if it was playing with sound). If the viewer changes the
+        // background's mute themselves during the ad, their choice is kept.
+        // ---------------------------------------------------------------------
+        let bgMutedByAd = false;    // true while the page is holding the background muted
+        let bgWasMuted = false;     // background's mute state just before the ad
+
+        function muteBackgroundForAd() {
+            if (bgMutedByAd) return;
+            bgWasMuted = video.muted;
+            bgMutedByAd = true;
+            video.muted = true;
+            if (!bgWasMuted) console.log("Background video muted: tile video is playing");
+        }
+
+        function restoreBackgroundAudio() {
+            if (!bgMutedByAd) return;
+            bgMutedByAd = false;
+            if (!video.muted) return;   // viewer already unmuted it during the ad
+            video.muted = bgWasMuted;
+            if (!bgWasMuted) console.log("Background video unmuted: tile video is gone");
+        }
+
+        // Video started: show the bar and start the progress clock
+        function showAdControls(imaAd) {
+            currentImaAd = imaAd ?? null;
+            adIsPaused = false;
+            renderPlayUi();
+            renderVolumeUi();
+            renderProgress();
+            adControls.hidden = false;
+            flashControls();
+            clearInterval(progressTimer);
+            progressTimer = setInterval(renderProgress, 250);
+        }
+
+        function hideAdControls() {
+            clearInterval(progressTimer);
+            clearTimeout(showTimer);
+            progressTimer = null;
+            currentImaAd = null;
+            adControls.hidden = true;
+            adControls.classList.remove("show", "paused");
+            adProgressFill.style.width = "0";
+            adTimeLabel.textContent = "0:00 / 0:00";
+        }
+
+        // Clicks on the bar are the bar's own, never an ad click
+        adControls.addEventListener("click", (e) => e.stopPropagation());
+
+        adPlayPauseBtn.addEventListener("click", () => {
+            if (!adsManager) return;
+            if (adIsPaused) adsManager.resume(); else adsManager.pause();
+            // the PAUSED / RESUMED events update the icon
+        });
+
+        adMuteBtn.addEventListener("click", () => {
+            setAdVolume(adVolume === 0 ? lastAudible : 0);
+            flashControls();
+        });
+
+        adVolumeSlider.addEventListener("input", () => {
+            setAdVolume(adVolumeSlider.value);
+            flashControls();
+        });
+
+        // "Mute ad" switch under the TV: same volume as the bar
+        adMutedToggle.addEventListener("change", () => setAdVolume(adMutedToggle.checked ? 0 : lastAudible));
+
+        // Start from the switch's setting
+        adVolume = adMutedToggle.checked ? 0 : lastAudible;
+        renderVolumeUi();
+        renderPlayUi();
+
+        // ---------------------------------------------------------------------
+        // Load / unload
+        // ---------------------------------------------------------------------
+        function renderAd(parsed, seq, tilesUrl) {
+            const ad = {
+                ...parsed,
+                vast: EMPTY_VAST,
+                vastIsUrl: /^https?:\/\//i.test(parsed.vastXml),
+                seq,
+                vastTrackersSent: fireTrackersToggle.checked,   // decided when the ad loads
+                fired: new Set(),
+                deferredImp: [],
+                scripts: [],
+                viewTimer: null,
+                clicks: 0,
+                img: null,
+                imgState: "none",
+                imgShown: false,
+                imgSizeKnown: false,
+                videoShown: false,
+                videoFailed: false,
+                videoDone: false
+            };
+
+            if (ad.videoAsset && !ad.vastIsUrl) {
+                try {
+                    ad.vast = parseVast(ad.vastXml);
+                } catch (err) {
+                    logTracker("bid response", "", `bid ${ad.bid.id}: ${err.message} — video skipped`);
+                    ad.videoAsset = null;
+                }
+            }
+            if (!ad.imgAsset && !ad.videoAsset) {
+                logTracker("bid response", "", `bid ${ad.bid.id}: nothing usable to show`);
+                return;
+            }
+            currentAd = ad;
+
+            // Image size (TV px): bid img.w/img.h → Tiles URL img_w/img_h (or w/h) → image's own size
+            const a = ad.imgAsset?.img;
+            const imgSize = (a?.w && a?.h) ? { w: a.w, h: a.h } : imageSizeFromUrl(tilesUrl);
+            if (imgSize) {
+                tiles.image.w = imgSize.w;
+                tiles.image.h = imgSize.h;
+                ad.imgSizeKnown = true;
+            }
+
+            // Video size (TV px): Tiles URL vid_w/vid_h (or sizes=WxH) → VAST MediaFile → default
+            const vidSize = videoSizeFromUrl(tilesUrl)
+                ?? (ad.vast.mediaW && ad.vast.mediaH ? { w: ad.vast.mediaW, h: ad.vast.mediaH } : DEFAULT_VID);
+            tiles.video.w = vidSize.w;
+            tiles.video.h = vidSize.h;
+
+            const parts = [];
+            if (ad.imgAsset) parts.push(`image ${a.w ?? "?"}x${a.h ?? "?"}`);
+            if (ad.videoAsset) {
+                parts.push(ad.vastIsUrl
+                    ? "video (VAST URL)"
+                    : `video ${ad.vast.adTitle || "VAST"} ${ad.vast.duration} · ${ad.vast.mediaW ?? "?"}x${ad.vast.mediaH ?? "?"}` +
+                    `${ad.vast.isWrapper ? " · wrapper" : ""}`);
+            }
+            logTracker("bid response", ad.imgAsset?.img.url ?? ad.vast.mediaUrl,
+                `bid ${ad.bid.id} · ${ad.bid.price} ${ad.currency} · crid ${ad.bid.crid ?? "-"} · ${parts.join(" + ")}`);
+            if (ad.vastIsUrl && !ad.vastTrackersSent) {
+                logTracker("render", ad.vastXml, "VAST is a URL: its trackers can't be removed, so IMA will still send them");
+            }
+            if (ad.bid.nurl) fireTracker(ad, "win notice (nurl)", ad.bid.nurl);
+
+            applyVideoTile();
+            applyImageTile();
+
+            // Tile image (top layer)
+            if (ad.imgAsset) renderImage(ad);
+
+            // Tile video (middle layer)
+            if (ad.videoAsset) {
+                try {
+                    playVideo(ad);
+                } catch (err) {
+                    videoFailed(ad, err.message);
+                }
+            }
+        }
+
+        // Remove both tiles, cancel any pending request and stop the video and viewability timer
+        function unloadAd() {
+            if (inflight) {
+                inflight.abort();
+                inflight = null;
+            }
+            requestSeq++;
+            const ad = currentAd;
+            currentAd = null;
+            if (ad) {
+                if (ad.viewTimer) clearInterval(ad.viewTimer);
+                ad.scripts.forEach(s => s.remove());
+            }
+            removeVideoTile(ad);
+            stopTicker();
+            imageTile.replaceChildren();
+        }
+
+        clearTilesBtn.addEventListener("click", unloadAd);
+
+        // Fetch the multimedia tile
+        getTilesBtn.addEventListener("click", async () => {
+            unloadAd();   // one tile at a time
+            // Set up IMA now, while still inside the click / pause, so the ad video may autoplay
+            try { ensureIma(); } catch (err) { console.warn(err.message); }
+            const seq = ++requestSeq;
+            const ctrl = new AbortController();
+            inflight = ctrl;
+            try {
+                const url = new URL(adTagInput.value);
+                const tilesUrl = url.toString();
+
+                // Fresh cache-buster (cb) on every request; replaces any cb already in the URL
+                url.searchParams.set("cb", Date.now() + Math.floor(Math.random() * 1e6));
+
+                // Send the User-Agent as the "ua" query parameter (URL-encoded, spaces as %20)
+                url.searchParams.delete("ua");
+                const ua = userAgentInput.value.trim();
+                if (ua) url.search += (url.search ? "&" : "?") + "ua=" + encodeURIComponent(ua);
+
+                // Send the IP address as the "ip" query parameter; replaces any ip already in the URL
+                url.searchParams.delete("ip");
+                const ip = ipAddrInput.value.trim();
+                if (ip) {
+                    if (!isValidIp(ip)) {
+                        ipAddrInput.classList.add("is-invalid");
+                        throw new Error(`Invalid IP address: ${ip}`);
+                    }
+                    ipAddrInput.classList.remove("is-invalid");
+                    url.search += (url.search ? "&" : "?") + "ip=" + encodeURIComponent(ip);
+                }
+                console.log(`Tiles request: ${url.toString()}`);
+
+                const headers = adRequestHeaders();
+                if (headers["User-Agent"]) console.log(`User-Agent header: ${headers["User-Agent"]}`);
+                if (headers["X-Forwarded-For"]) console.log(`X-Forwarded-For header: ${headers["X-Forwarded-For"]}`);
+
+                const response = await fetch(url, { cache: "no-store", headers, signal: ctrl.signal });
+                if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
+
+                // No fill: 204 No Content, an empty body, or no usable bid in the response
+                const body = await response.text();
+                if (seq !== requestSeq) return;   // unloaded or replaced while waiting
+                if (response.status === 204 || !body.trim()) {
+                    logTracker("bid response", "", `no fill (HTTP ${response.status}, empty response)`);
+                    return;
+                }
+                const data = JSON.parse(body);
+                const parsed = parseNativeResponse(data);
+                if (!parsed) {
+                    logTracker("bid response", "", "no fill (no bid with a native image or video ad)");
+                    console.warn("No usable bid in response", data);
+                    return;
+                }
+                renderAd(parsed, seq, tilesUrl);
+            } catch (error) {
+                if (error.name === "AbortError") return;   // unloaded before the response arrived
+                console.error(`Error: ${error.message}`);
+                logTracker("bid response", "", `error: ${error.message}`);
+            } finally {
+                if (inflight === ctrl) inflight = null;
+            }
+        });
+
+        // Start with tile sizes from the Tiles URL and the default placement
+        {
+            const u = adTagInput.value;
+            const im = imageSizeFromUrl(u), vd = videoSizeFromUrl(u);
+            if (im) Object.assign(tiles.image, im);
+            if (vd) Object.assign(tiles.video, vd);
+            defaultPlacement();
+        }
+
+        // Set up Shaka, then load the default background video from the Video URL field
+        playerReady = initPlayer().catch(err => console.error("Shaka init failed:", err));
+        loadVideo();
+    </script>
+</body>
+
+</html>

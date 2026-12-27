@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" href="ss_32x32.png">
+  <title>Carousel Tiles</title>
+  <meta name="claude:search"
+    content="A dark streaming-service home screen with three titled rows of show cards, Asian Spotlight, Original & Exclusive and Trending Now. Each row is a horizontal carousel you can scroll by trackpad, drag, arrow buttons or keyboard. Looks like a TV streaming app browse page with poster tiles.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Anton&family=Bebas+Neue&family=Cinzel:wght@700&family=Playfair+Display:ital,wght@0,700;1,700&family=Oswald:wght@600&family=Righteous&display=swap"
+    rel="stylesheet">
+  <!-- Google IMA SDK: plays the SpringServe VAST videos in the first and third tiles -->
+  <script src="https://imasdk.googleapis.com/js/sdkloader/ima3.js"></script>
+  <style>
+    /* VOICE: a late-night streaming app, calm and cinematic
+   IDEA: the browse screen of a TV service — rows of poster tiles
+   PICTURE: the tiles themselves, each a painted key-art card
+   COLOUR and TYPE: deep navy #05081a field, white headings in Outfit 700, per-show title lettering
+   LAYOUT: centered row titles, full-bleed sideways scrollers with edge arrows */
+    :root {
+      color-scheme: dark;
+      --bg: #05081a;
+      --ink: #f4f6ff;
+      --muted: #8d93b0
+    }
+
+    * {
+      box-sizing: border-box;
+      min-width: 0
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.5 Outfit, system-ui, sans-serif;
+      overflow-x: clip
+    }
+
+    @media (prefers-reduced-motion:reduce) {
+
+      *,
+      *::before,
+      *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <style>
+    main {
+      padding: clamp(40px, 8vw, 120px) 0 80px
+    }
+
+    .row {
+      margin-bottom: clamp(48px, 7vw, 96px)
+    }
+
+    .row h2 {
+      text-align: center;
+      font-weight: 700;
+      font-size: clamp(28px, 3.4vw, 46px);
+      line-height: 1.05;
+      margin: 0 0 clamp(28px, 4vw, 56px);
+      letter-spacing: -.01em
+    }
+
+    .wrap {
+      position: relative
+    }
+
+    .track {
+      display: flex;
+      gap: clamp(12px, 1.4vw, 22px);
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-behavior: smooth;
+      padding: 10px max(5vw, 16px) 18px;
+      scroll-padding-inline: max(5vw, 16px);
+      scrollbar-width: none;
+      cursor: grab;
+      outline: none
+    }
+
+    .track::-webkit-scrollbar {
+      display: none
+    }
+
+    .track.drag {
+      cursor: grabbing;
+      scroll-snap-type: none;
+      scroll-behavior: auto
+    }
+
+    .track.drag .card {
+      pointer-events: none
+    }
+
+    .card {
+      flex: 0 0 clamp(240px, 22vw, 420px);
+      aspect-ratio: 16/9;
+      border-radius: 6px;
+      scroll-snap-align: start;
+      position: relative;
+      overflow: hidden;
+      isolation: isolate;
+      transition: transform .25s ease, box-shadow .25s ease;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+      text-decoration: none;
+      color: #fff
+    }
+
+    .card:hover,
+    .card:focus-visible {
+      transform: scale(1.045);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, .6), 0 0 0 2px rgba(255, 255, 255, .85);
+      z-index: 2;
+      outline: none
+    }
+
+    .card svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1
+    }
+
+    .ttl {
+      position: absolute;
+      left: 7%;
+      right: 7%;
+      top: 50%;
+      transform: translateY(-50%);
+      line-height: .95;
+      text-shadow: 0 3px 12px rgba(0, 0, 0, .55)
+    }
+
+    .ttl small {
+      display: block;
+      font-size: .42em;
+      letter-spacing: .08em;
+      opacity: .85;
+      margin-bottom: .15em
+    }
+
+    .badge {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: #fff;
+      color: #111;
+      font: 700 12px/1 Outfit, sans-serif;
+      padding: 5px 8px;
+      border-radius: 20px
+    }
+
+    .nav {
+      position: absolute;
+      top: 10px;
+      bottom: 18px;
+      width: max(5vw, 16px);
+      min-width: 44px;
+      border: 0;
+      color: #fff;
+      font-size: 34px;
+      cursor: pointer;
+      z-index: 3;
+      opacity: 0;
+      transition: opacity .2s;
+      display: grid;
+      place-items: center
+    }
+
+    .nav.prev {
+      left: 0;
+      background: linear-gradient(90deg, rgba(5, 8, 26, .95), rgba(5, 8, 26, 0))
+    }
+
+    .nav.next {
+      right: 0;
+      background: linear-gradient(270deg, rgba(5, 8, 26, .95), rgba(5, 8, 26, 0))
+    }
+
+    .wrap:hover .nav:not([disabled]),
+    .nav:focus-visible {
+      opacity: 1
+    }
+
+    .nav[disabled] {
+      pointer-events: none
+    }
+
+    .nav:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: -4px
+    }
+
+    @media (hover:none) {
+      .nav {
+        display: none
+      }
+    }
+
+    .note {
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      margin: 0
+    }
+
+    .adslot {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: #000;
+      visibility: hidden
+    }
+
+    .adslot video {
+      object-fit: cover
+    }
+
+    .card.ad.live .adslot {
+      visibility: visible
+    }
+
+    .card.ad.live {
+      transform: none !important
+    }
+
+    .lastframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      cursor: pointer;
+      background: #000
+    }
+
+    .adtag {
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      z-index: 3;
+      pointer-events: none;
+      background: rgba(0, 0, 0, .65);
+      color: #fff;
+      font: 600 11px/1 Outfit, sans-serif;
+      padding: 4px 6px;
+      border-radius: 3px;
+      display: none
+    }
+
+    .card.ad.live .adtag {
+      display: block
+    }
+
+    /* Video controls: shown while the mouse is over a playing video tile (or a control has keyboard focus) */
+    .vctl {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 4;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 18px 10px 8px;
+      background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .8));
+      opacity: 0;
+      transition: opacity .2s;
+      pointer-events: none
+    }
+
+    .card.ad.live .vctl {
+      display: flex
+    }
+
+    .card.ad.live:hover .vctl,
+    .card.ad.live .vctl:focus-within {
+      opacity: 1;
+      pointer-events: auto
+    }
+
+    @media (hover:none) {
+      .card.ad.live .vctl {
+        opacity: 1;
+        pointer-events: auto
+      }
+    }
+
+    .card.held .vctl {
+      display: none !important
+    }
+
+    .vctl button {
+      flex: none;
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, .14);
+      color: #fff;
+      cursor: pointer;
+      padding: 0
+    }
+
+    .vctl button:hover {
+      background: rgba(255, 255, 255, .28)
+    }
+
+    .vctl button:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 1px
+    }
+
+    .vctl svg {
+      position: static;
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+      z-index: auto
+    }
+
+    .vbar {
+      flex: 1;
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, .3);
+      overflow: hidden
+    }
+
+    .vbar i {
+      display: block;
+      height: 100%;
+      width: 0;
+      background: #fff
+    }
+
+    .vtime {
+      flex: none;
+      min-width: 34px;
+      text-align: right;
+      font: 600 12px/1 Outfit, sans-serif;
+      font-variant-numeric: tabular-nums;
+      color: #fff
+    }
+
+    /* On video tiles the "Ad" label moves to the top so it clears the controls */
+    .adtag.top {
+      top: 8px;
+      bottom: auto
+    }
+
+    .imgslot {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: #000;
+      overflow: hidden;
+      cursor: pointer
+    }
+
+    .imgslot:empty {
+      display: none
+    }
+
+    .imgslot .bg {
+      position: absolute;
+      inset: -20px;
+      background: center/cover no-repeat;
+      filter: blur(14px) brightness(.55)
+    }
+
+    .imgslot img {
+      position: relative;
+      display: block;
+      width: 100%;
+      height: 100%
+    }
+
+    .imgslot img.fit-contain {
+      object-fit: contain
+    }
+
+    .imgslot img.fit-cover {
+      object-fit: cover
+    }
+  </style>
+  <main>
+    <section class="row" aria-labelledby="r1">
+      <h2 id="r1">Trending Now</h2>
+      <div class="wrap">
+        <button class="nav prev" aria-label="Scroll Asian Spotlight left">‹</button>
+        <div class="track" id="t1" tabindex="0" aria-label="Asian Spotlight titles"></div>
+        <button class="nav next" aria-label="Scroll Asian Spotlight right">›</button>
+      </div>
+    </section>
+    <section class="row" aria-labelledby="r2">
+      <h2 id="r2">Original &amp; Exclusive</h2>
+      <div class="wrap">
+        <button class="nav prev" aria-label="Scroll Original and Exclusive left">‹</button>
+        <div class="track" id="t2" tabindex="0" aria-label="Original and Exclusive titles"></div>
+        <button class="nav next" aria-label="Scroll Original and Exclusive right">›</button>
+      </div>
+    </section>
+    <section class="row" aria-labelledby="r3">
+      <h2 id="r3">In The Spotlight</h2>
+      <div class="wrap">
+        <button class="nav prev" aria-label="Scroll Trending Now left">‹</button>
+        <div class="track" id="t3" tabindex="0" aria-label="Trending Now titles"></div>
+        <button class="nav next" aria-label="Scroll Trending Now right">›</button>
+      </div>
+    </section>
+    <p class="note">Show titles and artwork are placeholders. Scroll with trackpad, drag, the edge arrows or ← → keys.
+    </p>
+  </main>
+  <script>
+    {
+      // [title, kicker, font, size(em of card), bg1, bg2, accent, motif, isNew]
+      const asian = [
+        ['Seoul Ledger', '', 'Anton', 2.1, '#1c2530', '#4a5562', '#c9d3dc', 'figures'],
+        ['The Quiet Tenant', '', 'Oswald', 1.7, '#0f4a5c', '#2a8fa8', '#bfe9f2', 'figure'],
+        ['Crimson Verdict', '', 'Bebas Neue', 2.4, '#5c0c0c', '#c4241c', '#ffb3a6', 'wings'],
+        ['Hand of Fortune', '', 'Righteous', 1.9, '#e9e6e0', '#ffffff', '#2b2b2b', 'cards'],
+        ['Silk Dynasty', '', 'Playfair Display', 1.9, '#1b120c', '#4a3526', '#f3e2c8', 'figures'],
+        ['Night Market', '', 'Bebas Neue', 2.3, '#2a0d3d', '#d1386b', '#ffd36b', 'lanterns', 1],
+        ['Typhoon Season', '', 'Oswald', 1.8, '#0c1a2e', '#36628f', '#d6e6ff', 'waves'],
+        ['Moonlit Inn', '', 'Cinzel', 1.6, '#0b1730', '#21437a', '#ffe9a8', 'moon'],
+        ['Han River Blues', '', 'Playfair Display', 1.8, '#08283a', '#1d6f8c', '#a7e3ff', 'city'],
+        ['Last Train to Busan Bay', '', 'Anton', 1.5, '#262626', '#6b6b6b', '#ffcf3f', 'rails'],
+        ['Paper Cranes', '', 'Cinzel', 1.7, '#f2e9df', '#d9c3ad', '#8a2f2f', 'cranes', 1],
+        ['Kowloon Nights', '', 'Righteous', 1.9, '#120a24', '#5a1a7a', '#3ff0ff', 'city']
+      ];
+      const originals = [
+        ['Trickster', 'STUDIO SAGA', 'Cinzel', 2.1, '#0e3d14', '#7a4a18', '#7dff6a', 'figure'],
+        ['Murder by the Thames', 'A MYSTERY', 'Playfair Display', 1.5, '#3b6a7a', '#c9a24a', '#fff4d6', 'clock'],
+        ['Outer Rim Ranger', 'STARFALL', 'Bebas Neue', 2.2, '#0a1420', '#3b5a3a', '#e6f0d8', 'planet'],
+        ['Sons of Olympus', '', 'Cinzel', 1.6, '#101b33', '#3a5888', '#ffe066', 'bolt', 1],
+        ['Iron Night', 'REBORN', 'Anton', 2.3, '#2b2b2b', '#9a9a9a', '#e02020', 'figure'],
+        ['Station 9', '', 'Anton', 2.6, '#b85a12', '#f0a33c', '#e11d1d', 'sirens'],
+        ['Deep Signal', '', 'Oswald', 1.9, '#031a2a', '#0d5d7a', '#5cf2d6', 'waves', 1],
+        ['The Glass Estate', '', 'Playfair Display', 1.8, '#1a1a1a', '#3d3a33', '#e7d7a8', 'house'],
+        ['Neon Courier', '', 'Righteous', 2.0, '#1a0533', '#ff2a8a', '#29f0ff', 'city'],
+        ['Frontier Law', '', 'Bebas Neue', 2.3, '#4a2410', '#c7742c', '#fff0d0', 'mesa'],
+        ['Halcyon', '', 'Cinzel', 2.2, '#0b1b2e', '#4b78a8', '#ffffff', 'moon'],
+        ['Small Town Secrets', '', 'Playfair Display', 1.6, '#22301f', '#6b8a4f', '#f5f0d0', 'house']
+      ];
+      const trending = [
+        ['Northern Lights', 'A TRUE STORY', 'Cinzel', 1.7, '#06222e', '#1f6b5c', '#9fffd8', 'waves'],
+        ['Breakpoint', '', 'Anton', 2.5, '#1a1a1a', '#5b5b5b', '#ff4d4d', 'figure', 1],
+        ['The Last Orchard', '', 'Playfair Display', 1.7, '#2e1a0e', '#8a5a2b', '#ffe2b0', 'house'],
+        ['Velocity', 'SEASON 2', 'Bebas Neue', 2.6, '#0b0f24', '#2b3f9e', '#7fd1ff', 'rails'],
+        ['Salt & Stone', '', 'Oswald', 1.9, '#2a2f33', '#7d8a90', '#f2f2f2', 'mesa'],
+        ['Midnight Kitchen', '', 'Righteous', 1.7, '#1d0b14', '#7a1f3d', '#ffc36b', 'lanterns'],
+        ['Red Harbour', '', 'Anton', 2.2, '#3a0606', '#a3241a', '#ffd5c2', 'city', 1],
+        ['Starlight Academy', '', 'Cinzel', 1.5, '#0d0b2e', '#4a3a9e', '#fff2a8', 'moon'],
+        ['Ghost Signal', 'ORIGINAL', 'Oswald', 1.9, '#041418', '#12585c', '#5cf2d6', 'planet'],
+        ['The Long Con', '', 'Playfair Display', 1.9, '#1a1408', '#5c4a1e', '#f3d27a', 'cards'],
+        ['Thunder Road', '', 'Bebas Neue', 2.4, '#1c1c26', '#5a4a7a', '#ffe066', 'bolt'],
+        ['Paper Moon Café', '', 'Righteous', 1.6, '#f0e6da', '#d8c2aa', '#5a2f2f', 'cranes']
+      ];
+      const motif = (m, a) => {
+        const o = `fill="${a}"`;
+        switch (m) {
+          case 'figure': return `<path ${o} opacity=".35" d="M120 90c0-14 10-24 22-24s22 10 22 24-10 24-22 24-22-10-22-24zm-12 90c0-30 16-52 34-52s34 22 34 52z" transform="translate(30 0)"/>`;
+          case 'figures': return `<g fill="#000" opacity=".35"><circle cx="120" cy="70" r="20"/><path d="M85 180c0-40 15-80 35-80s35 40 35 80z"/><circle cx="170" cy="82" r="16"/><path d="M142 180c0-34 12-66 28-66s28 32 28 66z"/></g>`;
+          case 'wings': return `<path fill="#000" opacity=".35" d="M0 40C40 50 70 70 90 110 60 90 30 84 0 86zM200 20c-30 20-50 50-58 90 20-30 40-46 58-52z"/>`;
+          case 'cards': return `<g opacity=".8"><rect x="10" y="20" width="34" height="50" rx="3" fill="#2f6fb5" transform="rotate(-18 27 45)"/><rect x="160" y="110" width="34" height="50" rx="3" fill="#e2b33a" transform="rotate(16 177 135)"/><circle cx="170" cy="30" r="16" fill="none" stroke="#999" stroke-width="5"/><circle cx="40" cy="150" r="5" fill="#5a3fa0"/><circle cx="140" cy="40" r="4" fill="#2a8a6a"/><circle cx="60" cy="100" r="4" fill="#5a3fa0"/></g>`;
+          case 'lanterns': return [30, 80, 130, 175].map((x, i) => `<line x1="${x}" y1="0" x2="${x}" y2="${20 + i % 2 * 14}" stroke="${a}" stroke-width="1"/><ellipse cx="${x}" cy="${32 + i % 2 * 14}" rx="10" ry="13" fill="${a}" opacity=".75"/>`).join('');
+          case 'waves': return [130, 150, 170].map((y, i) => `<path fill="none" stroke="${a}" stroke-opacity="${.25 + i * .15}" stroke-width="3" d="M0 ${y}q25 -14 50 0t50 0 50 0 50 0"/>`).join('');
+          case 'moon': return `<circle cx="160" cy="44" r="26" ${o} opacity=".85"/><circle cx="172" cy="38" r="24" fill="rgba(0,0,0,.35)"/>`;
+          case 'city': return `<g ${o} opacity=".3">${[0, 22, 40, 66, 86, 110, 132, 150, 176].map((x, i) => `<rect x="${x}" y="${120 - (i * 37 % 60)}" width="18" height="${60 + (i * 37 % 60)}"/>`).join('')}</g>`;
+          case 'rails': return `<g stroke="${a}" stroke-opacity=".5" stroke-width="2"><line x1="70" y1="180" x2="100" y2="110"/><line x1="130" y1="180" x2="100" y2="110"/></g>`;
+          case 'cranes': return [[40, 40], [150, 60], [70, 150]].map(([x, y]) => `<path ${o} opacity=".55" d="M${x} ${y}l14 -10 6 10 14 -4 -10 12 4 10z"/>`).join('');
+          case 'clock': return `<g ${o} opacity=".35"><rect x="150" y="10" width="30" height="120"/><polygon points="150,10 165,-10 180,10"/><circle cx="165" cy="40" r="10" fill="#fff"/></g>`;
+          case 'planet': return `<circle cx="40" cy="30" r="40" fill="${a}" opacity=".18"/><line x1="120" y1="0" x2="170" y2="120" stroke="#8fd3ff" stroke-width="3" opacity=".7"/>`;
+          case 'bolt': return `<path fill="#ffe066" opacity=".8" d="M170 60l-18 40h14l-12 40 30-52h-15l12-28z"/>`;
+          case 'sirens': return `<circle cx="30" cy="30" r="30" fill="#ff3b3b" opacity=".3"/><circle cx="175" cy="30" r="30" fill="#3b7bff" opacity=".3"/>`;
+          case 'house': return `<path ${o} opacity=".25" d="M120 180v-60l35-30 35 30v60z"/>`;
+          case 'mesa': return `<path fill="#000" opacity=".3" d="M0 160l30-40h50l20 20 40-50h40l20 30v40z"/>`;
+        }return '';
+      };
+      const card = ([t, k, f, s, c1, c2, a, m, n], i, row) => `<a class="card" href="#" aria-label="${t}">
+  <svg viewBox="0 0 200 112.5" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs><linearGradient id="g${row}${i}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient>
+    <radialGradient id="v${row}${i}" cx=".5" cy=".5" r=".75"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></radialGradient></defs>
+    <rect width="200" height="112.5" fill="url(#g${row}${i})"/>
+    <g transform="scale(1 .62)">${motif(m, a)}</g>
+    <rect width="200" height="112.5" fill="url(#v${row}${i})"/>
+  </svg>
+  ${n ? '<span class="badge">New</span>' : ''}
+  <div class="ttl" style="font-family:'${f}',serif;font-size:calc(${s} * clamp(240px,22vw,420px) / 14);color:${a}">${k ? `<small>${k}</small>` : ''}${t}</div>
+</a>`;
+      document.getElementById('t1').innerHTML = asian.map((c, i) => card(c, i, 1)).join('');
+      document.getElementById('t2').innerHTML = originals.map((c, i) => card(c, i, 2)).join('');
+      document.getElementById('t3').innerHTML = trending.map((c, i) => card(c, i, 3)).join('');
+
+      // =====================================================================
+      // SpringServe tiles in the top row
+      //   card 1: tile video (IMA)          — TILES_URL
+      //   card 2: tile image                — IMG_TILES_URL
+      //   card 3: tile video (IMA) ┐ one    — MM_TILES_URL (native_template=multimedia):
+      //   card 4: tile image       ┘ request  the bid's video asset plays in card 3,
+      //                                       its image asset shows in card 4
+      // Every request gets a fresh cb (epoch timestamp, ms).
+      // =====================================================================
+      const TILES_URL = 'https://tiles.springserve.com/nv/805115?w=1920&h=1080&sizes=1920x1080&native_template=clickable_video';
+      // const TILES_URL = 'https://tiles.springserve.com/nv/805115?w=960&h=540&sizes=960x540&native_template=clickable_video';
+      // const TILES_URL = 'https://tiles.springserve.com/nv/805115?w=480&h=270&sizes=480x270&native_template=clickable_video';
+      const TILE_UA = 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/3.0 Chrome/94.0.4606.31 TV Safari/537.36'; // '' = don't send
+      const TILE_IP = '101.234.148.10';   // '' = don't send
+
+      const IMG_TILES_URL = 'https://tiles.springserve.com/nvr/21133?w=300&h=250&sizes=300x250&native_template=clickable_image&content_keywords=clickimg'; // cb is appended on every request
+      const IMG_TILE_UA = TILE_UA;  // '' = don't send
+      const IMG_TILE_IP = TILE_IP;  // '' = don't send
+      const IMG_FIT = 'contain';    // 'contain' = whole creative on a blurred backdrop, 'cover' = fill and crop
+
+      const MM_TILES_URL = 'https://tiles.springserve.com/nv/1045366?vid_w=1920&vid_h=1080&img_w=300&img_h=250&native_template=multimedia'; // cb is appended on every request
+      const MM_TILE_UA = TILE_UA;   // '' = don't send
+      const MM_TILE_IP = TILE_IP;   // '' = don't send
+      const MM_IMG_FIT = 'contain'; // fit for the card 4 image
+
+      const FIRE_TRACKERS = true;   // false = log only; trackers are also stripped from the VAST given to IMA
+      const AD_MUTED = true;
+
+      const log = (...a) => console.log('[tile-ad]', ...a);
+      const EVENT_NAMES = { 1: 'impression', 2: 'viewable-mrc50', 3: 'viewable-mrc100', 4: 'viewable-video50' };
+      const VIEW_RULES = [{ event: 2, ratio: .5, ms: 1000 }, { event: 3, ratio: .99, ms: 1000 }, { event: 4, ratio: .5, ms: 2000 }];
+      const CLICK_PIXEL = /[?&]event=(js_)?click(&|$)/i;   // SpringServe sends js_click as eventtracker 3
+      const IMA_TO_VAST = {
+        STARTED: ['creativeView', 'start'], FIRST_QUARTILE: ['firstQuartile'], MIDPOINT: ['midpoint'],
+        THIRD_QUARTILE: ['thirdQuartile'], COMPLETE: ['complete'], PAUSED: ['pause'], RESUMED: ['resume'], SKIPPED: ['skip'], VOLUME_MUTED: ['mute']
+      };
+
+      const isValidIp = ip => /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(ip) || (ip.includes(':') && /^[0-9a-fA-F:.]+$/.test(ip));
+      const isClickPixel = et => CLICK_PIXEL.test(et.url ?? '');
+
+      // ---------- trackers (shared by all tiles) ----------
+      // ctx = one bid: its trackers, and what has already fired for it. Cards 3 and 4 share one ctx:
+      // each card counts its own impression, while viewability and win/billing notices fire once per bid.
+      function expandMacros(url, ctx) {
+        const v = {
+          AUCTION_ID: ctx.auctionId, AUCTION_BID_ID: ctx.bid.id, AUCTION_IMP_ID: ctx.bid.impid, AUCTION_SEAT_ID: ctx.seat,
+          AUCTION_AD_ID: ctx.bid.adid, AUCTION_PRICE: ctx.bid.price, AUCTION_CURRENCY: ctx.currency
+        };
+        return url.replace(/\$\{(AUCTION_[A-Z_]+)\}/g, (m, n) => v[n] != null ? encodeURIComponent(v[n]) : m);
+      }
+      // method 1 = image pixel, 2 = JavaScript tag
+      function fireTracker(ctx, moment, url, method = 1) {
+        if (!url) return; url = expandMacros(url, ctx);
+        if (!FIRE_TRACKERS) { log(moment, 'not sent (FIRE_TRACKERS off)', url); return }
+        if (method === 2) {
+          const s = document.createElement('script'); s.async = true; s.src = url;
+          s.onload = () => log(moment, 'sent (JS)', url); s.onerror = () => log(moment, 'FAILED (JS)', url); document.body.appendChild(s); return
+        }
+        fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'include', keepalive: true })
+          .then(() => log(moment, 'sent', url)).catch(e => log(moment, 'FAILED', e.message, url));
+      }
+      const logVast = (moment, urls) => urls.forEach(u => log(moment, FIRE_TRACKERS ? 'sent by IMA' : 'not sent (trackers stripped)', u));
+      const sameAsVastImpression = (ctx, url) => ctx.vastImps.some(v => url === v || url.startsWith(v + '&') || url.startsWith(v + '#'));
+
+      function fireEventTrackers(ctx, event, who) {
+        const label = `${who} · event ${event} (${EVENT_NAMES[event] ?? 'custom'})`;
+        for (const et of ctx.native.eventtrackers ?? []) {
+          if (et.event !== event || isClickPixel(et)) continue;   // a js_click pixel fires on click, not as viewability
+          if (et.method === 1 || et.method === 2) fireTracker(ctx, label, et.url, et.method);
+          else log(label, `not sent (method ${et.method} not supported)`, et.url);
+        }
+      }
+      // Impressions are counted per creative:
+      //   video shown → its VAST <Impression> (sent by IMA)
+      //   image shown → the native impression: imptrackers[] + eventtrackers event 1
+      // A bid with no image asset (card 1) has no image to carry the native impression, so the
+      // video sends it, skipping an event-1 URL that repeats the VAST <Impression>.
+      // burl (billing) is sent once per bid, by whichever creative shows first.
+      function fireNativeImpression(ctx, who, skipVastCopies) {
+        for (const u of ctx.native.imptrackers ?? []) fireTracker(ctx, `${who} · impression (imptrackers)`, u);
+        for (const et of ctx.native.eventtrackers ?? []) {
+          if (et.event !== 1 || isClickPixel(et)) continue;
+          if (skipVastCopies && sameAsVastImpression(ctx, et.url)) { log(`${who} · event 1 (impression)`, 'skipped (same as VAST <Impression>, sent by IMA)', et.url); continue }
+          if (et.method === 1 || et.method === 2) fireTracker(ctx, `${who} · event 1 (impression)`, et.url, et.method);
+          else log(`${who} · event 1 (impression)`, `not sent (method ${et.method} not supported)`, et.url);
+        }
+      }
+      function fireBilling(ctx, who) {
+        if (ctx.fired.has('burl')) return; ctx.fired.add('burl');
+        if (ctx.bid.burl) fireTracker(ctx, `${who} · billing (burl)`, ctx.bid.burl);
+      }
+      function fireVideoImpression(ctx, vast, who) {
+        if (ctx.fired.has('videoImp')) return; ctx.fired.add('videoImp');
+        logVast(`${who} · impression (VAST)`, vast.impressions);
+        if (!ctx.hasImage) fireNativeImpression(ctx, who, true);
+        fireBilling(ctx, who);
+      }
+      function fireImageImpression(ctx, who) {
+        if (ctx.fired.has('imageImp')) return; ctx.fired.add('imageImp');
+        fireNativeImpression(ctx, who, false);
+        fireBilling(ctx, who);
+      }
+      // Viewability against the browser viewport (the row's sideways scroller clips it too)
+      function watchViewability(ctx, el, rules, who, alive) {
+        const tracked = new Set((ctx.native.eventtrackers ?? []).filter(et => !isClickPixel(et)).map(et => et.event));
+        const rs = rules.filter(r => tracked.has(r.event));
+        if (!rs.length || !('IntersectionObserver' in window)) return null;
+        const timers = {};
+        const obs = new IntersectionObserver(entries => {
+          const ratio = entries[entries.length - 1].intersectionRatio;
+          for (const r of rs) {
+            const k = 'view' + r.event; if (ctx.fired.has(k)) continue;
+            if (ratio >= r.ratio && !timers[k]) timers[k] = setTimeout(() => {
+              delete timers[k];
+              if (!alive() || ctx.fired.has(k)) return; ctx.fired.add(k); fireEventTrackers(ctx, r.event, who)
+            }, r.ms);
+            else if (ratio < r.ratio && timers[k]) { clearTimeout(timers[k]); delete timers[k] }
+          }
+        }, { threshold: [0, .5, .99, 1] });
+        obs.observe(el);
+        return { stop() { obs.disconnect(); Object.values(timers).forEach(clearTimeout) } };
+      }
+      // Native click trackers (asset link + ad link) and the js_click pixel, on every click
+      function fireNativeClick(ctx, who, assetLink) {
+        ctx.clicks++; const m = `${who} · click #${ctx.clicks}`;
+        for (const u of new Set([...(assetLink?.clicktrackers ?? []), ...(ctx.native.link?.clicktrackers ?? [])])) fireTracker(ctx, `${m} (clicktrackers)`, u);
+        for (const et of ctx.native.eventtrackers ?? []) if (isClickPixel(et)) fireTracker(ctx, `${m} (eventtracker ${et.event}: click pixel)`, et.url, et.method);
+        return m;
+      }
+
+      // ---------- response parsing ----------
+      // First bid whose native ad has a video asset (vasttag) and/or an image asset (img.url)
+      function parseBid(data) {
+        for (const sb of data.seatbid ?? []) for (const bid of sb.bid ?? []) {
+          if (!bid.adm) continue; let adm;
+          try { adm = typeof bid.adm === 'string' ? JSON.parse(bid.adm) : bid.adm } catch { log(`bid ${bid.id}: adm is not JSON`); continue }
+          const native = adm.native ?? adm;
+          const videoAsset = (native.assets ?? []).find(a => a.video?.vasttag);
+          const imgAsset = (native.assets ?? []).find(a => a.img?.url);
+          if (!videoAsset && !imgAsset) continue;
+          return {
+            ctx: {
+              auctionId: data.id, currency: data.cur ?? 'USD', seat: sb.seat, bid, native,
+              fired: new Set(), vastImps: [], hasImage: !!imgAsset, clicks: 0
+            }, videoAsset, imgAsset
+          };
+        }
+        return null;
+      }
+      function parseVast(xml) {
+        const doc = new DOMParser().parseFromString(xml, 'text/xml');
+        if (doc.querySelector('parsererror')) throw new Error('VAST is not valid XML');
+        const t = el => (el?.textContent || '').trim(), tracking = {};
+        for (const n of doc.querySelectorAll('Linear TrackingEvents Tracking')) (tracking[n.getAttribute('event')] ??= []).push(t(n));
+        return {
+          doc, adTitle: t(doc.querySelector('AdTitle')), duration: t(doc.querySelector('Linear Duration')),
+          impressions: [...doc.querySelectorAll('Impression')].map(t).filter(Boolean), tracking,
+          clickTracking: [...doc.querySelectorAll('VideoClicks ClickTracking')].map(t).filter(Boolean),
+          clickThrough: t(doc.querySelector('VideoClicks ClickThrough')),
+          mediaUrl: t(doc.querySelector('Linear MediaFile'))
+        };
+      }
+      function vastWithoutTrackers(doc) {
+        const c = doc.cloneNode(true); c.querySelectorAll('Impression, Tracking, ClickTracking, Error, ViewableImpression').forEach(e => e.remove());
+        return new XMLSerializer().serializeToString(c);
+      }
+
+      // ---------- video tile: plays a VAST with IMA in a card, holds the last frame ----------
+      function makeVideoTile(card, who) {
+        const slot = document.createElement('div'); slot.className = 'adslot';
+        const tag = document.createElement('span'); tag.className = 'adtag top'; tag.textContent = 'Ad';
+        const ICON = {
+          play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+          pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+          muted: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>',
+          sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>'
+        };
+        const ctl = document.createElement('div'); ctl.className = 'vctl';
+        ctl.innerHTML = '<button type="button" class="vplay"></button><button type="button" class="vmute"></button>' +
+          '<div class="vbar" aria-hidden="true"><i></i></div><span class="vtime" aria-label="Time left"></span>';
+        const playBtn = ctl.querySelector('.vplay'), muteBtn = ctl.querySelector('.vmute');
+        const barFill = ctl.querySelector('.vbar i'), timeEl = ctl.querySelector('.vtime');
+        card.append(slot, tag, ctl);
+        let adc = null, loader = null, mgr = null, cur = null, seq = 0;
+        let muted = AD_MUTED, paused = false, ticker = 0;
+
+        const fmt = sec => { sec = Math.max(0, Math.ceil(sec)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') };
+        function drawControls() {
+          playBtn.innerHTML = paused ? ICON.play : ICON.pause;
+          playBtn.setAttribute('aria-label', paused ? 'Play ad' : 'Pause ad');
+          muteBtn.innerHTML = muted ? ICON.muted : ICON.sound;
+          muteBtn.setAttribute('aria-label', muted ? 'Unmute ad' : 'Mute ad');
+          muteBtn.setAttribute('aria-pressed', String(muted));
+        }
+        function tick() {
+          const a = cur; if (!a || !mgr) return;
+          const rem = mgr.getRemainingTime(), dur = a.duration || 0;
+          if (rem >= 0) timeEl.textContent = fmt(rem);
+          if (dur > 0 && rem >= 0) barFill.style.width = Math.min(100, (1 - rem / dur) * 100) + '%';
+        }
+        const stopTicker = () => { clearInterval(ticker); ticker = 0 };
+        // Buttons: stop the click reaching the card (and IMA's click-through layer under it)
+        playBtn.addEventListener('click', e => {
+          e.preventDefault(); e.stopPropagation(); if (!mgr) return;
+          paused = !paused; paused ? mgr.pause() : mgr.resume(); drawControls();
+        });
+        muteBtn.addEventListener('click', e => {
+          e.preventDefault(); e.stopPropagation(); if (!mgr) return;
+          muted = !muted; mgr.setVolume(muted ? 0 : 1); drawControls();
+          log(who, muted ? 'muted by viewer' : 'unmuted by viewer');
+        });
+        drawControls();
+        const size = () => ({ w: Math.max(1, Math.round(card.clientWidth)), h: Math.max(1, Math.round(card.clientHeight)) });
+
+        function ensureIma() {
+          if (typeof google === 'undefined' || !google.ima) throw new Error('Google IMA SDK did not load (ad blocker or no network?)');
+          if (loader) return;
+          adc = new google.ima.AdDisplayContainer(slot);   // one container and loader per card
+          adc.initialize();
+          loader = new google.ima.AdsLoader(adc);
+          loader.addEventListener(google.ima.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, onLoaded, false);
+          loader.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onError, false);
+        }
+        function play(ctx, videoAsset) {
+          unload();
+          const xml = videoAsset.video.vasttag;
+          let vast;
+          try { vast = parseVast(xml) } catch (e) { log(who, e.message); return }
+          ctx.vastImps = vast.impressions;
+          try { ensureIma() } catch (e) { log(who, e.message); return }
+          const s = ++seq;
+          cur = { ctx, videoAsset, vast, seq: s, view: null, frame: null, held: false, videoEl: null, duration: 0 };
+          muted = AD_MUTED; paused = false; drawControls(); timeEl.textContent = ''; barFill.style.width = '0';
+          log(who, 'video', `${vast.adTitle} ${vast.duration}`, vast.mediaUrl);
+          const { w, h } = size();
+          const req = new google.ima.AdsRequest();
+          req.adsResponse = FIRE_TRACKERS ? xml : vastWithoutTrackers(vast.doc);
+          req.linearAdSlotWidth = req.nonLinearAdSlotWidth = w;
+          req.linearAdSlotHeight = req.nonLinearAdSlotHeight = h;
+          req.setAdWillAutoPlay(true); req.setAdWillPlayMuted(AD_MUTED);
+          loader.requestAds(req, { seq: s });
+        }
+        function onLoaded(e) {
+          const a = cur; if (!a || e.getUserRequestContext()?.seq !== a.seq) return;
+          mgr = e.getAdsManager(document.createElement('video'));   // no content video; IMA uses its own element
+          const T = google.ima.AdEvent.Type;
+          mgr.addEventListener(google.ima.AdErrorEvent.Type.AD_ERROR, onError);
+          mgr.addEventListener(T.STARTED, ev => {
+            if (a !== cur) return; card.classList.add('ad', 'live');
+            a.duration = ev.getAd?.()?.getDuration?.() || 0;
+            paused = false; drawControls(); tick();
+            stopTicker(); ticker = setInterval(tick, 250);
+            a.videoEl = slot.querySelector('video');
+            a.videoEl?.addEventListener('ended', () => grab(a));
+            a.videoEl?.addEventListener('timeupdate', () => { const v = a.videoEl; if (v.duration && v.duration - v.currentTime < .3) grab(a) });
+          });
+          mgr.addEventListener(T.COMPLETE, () => grab(a));
+          mgr.addEventListener(T.IMPRESSION, () => {
+            if (a !== cur) return;
+            fireVideoImpression(a.ctx, a.vast, who);
+            a.view = watchViewability(a.ctx, slot, VIEW_RULES, who, () => a === cur && !a.held);
+          });
+          // IMA has already sent VAST <ClickTracking> and opened <ClickThrough>
+          mgr.addEventListener(T.CLICK, () => {
+            if (a !== cur) return;
+            const m = fireNativeClick(a.ctx, who, a.videoAsset.link);
+            logVast(`${m} (VAST ClickTracking)`, a.vast.clickTracking);
+          });
+          mgr.addEventListener(T.PAUSED, () => { if (a === cur) { paused = true; drawControls() } });
+          mgr.addEventListener(T.RESUMED, () => { if (a === cur) { paused = false; drawControls() } });
+          if (T.VOLUME_CHANGED) mgr.addEventListener(T.VOLUME_CHANGED, () => {
+            if (a !== cur || muted) return; const u = a.vast.tracking.unmute ?? []; if (u.length) logVast(`${who} · unmute (VAST)`, u)
+          });
+          for (const name of Object.keys(IMA_TO_VAST)) {
+            if (!T[name]) continue;
+            mgr.addEventListener(T[name], () => {
+              if (a !== cur) return;
+              for (const ev of IMA_TO_VAST[name]) { const u = a.vast.tracking[ev] ?? []; if (u.length) logVast(`${who} · ${ev} (VAST)`, u) }
+            });
+          }
+          mgr.addEventListener(T.ALL_ADS_COMPLETED, () => {
+            if (a !== cur) return;
+            if (a.frame) hold(a); else { log(who, 'ad finished — no last frame captured, artwork restored'); unload() }
+          });
+          try { const { w, h } = size(); mgr.init(w, h, google.ima.ViewMode.NORMAL); mgr.setVolume(muted ? 0 : 1); mgr.start() }
+          catch (err) { log(who, 'IMA could not start the ad:', err.message); unload() }
+        }
+        function onError(e) {
+          const err = e.getError?.();
+          log(who, err ? `IMA error ${err.getErrorCode()}: ${err.getMessage()}` : 'IMA error', '— no impression from this video');
+          unload();
+        }
+        // Copy the current frame to a canvas while the video is near its end, so the last call holds the last frame
+        function grab(a) {
+          if (a !== cur || a.held) return;
+          const v = a.videoEl || slot.querySelector('video');
+          if (!v || !v.videoWidth) return;
+          const c = a.frame || document.createElement('canvas');
+          c.width = v.videoWidth; c.height = v.videoHeight;
+          try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); a.frame = c } catch (err) { log(who, 'could not capture last frame:', err.message) }
+        }
+        // Video done: keep the last frame on the card, release IMA, keep the frame clickable
+        function hold(a) {
+          grab(a); a.held = true; stopTicker(); card.classList.add('held');
+          const c = a.frame; c.className = 'lastframe'; c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Advertisement');
+          card.append(c);
+          a.view?.stop();
+          if (mgr) { mgr.destroy(); mgr = null }
+          c.addEventListener('click', () => {
+            if (a !== cur) return;
+            const m = fireNativeClick(a.ctx, who, a.videoAsset.link) + ' on last frame';
+            for (const u of a.vast.clickTracking) fireTracker(a.ctx, `${m} (VAST ClickTracking)`, u);   // IMA is gone, so the page sends these
+            const dest = a.vast.clickThrough || a.videoAsset.link?.url || a.ctx.native.link?.url;
+            if (dest) { log(m, 'opening landing page', dest); window.open(dest, '_blank', 'noopener') }
+          });
+          log(who, 'ad finished — holding the last frame');
+        }
+        function unload() {
+          seq++; const a = cur; cur = null;
+          a?.view?.stop(); stopTicker();
+          if (mgr) { mgr.destroy(); mgr = null }
+          card.querySelector('.lastframe')?.remove();
+          card.classList.remove('ad', 'live', 'held');
+        }
+        // Keep IMA's video and click layer the same size as the card
+        const ro = new ResizeObserver(() => { if (mgr) { const { w, h } = size(); mgr.resize(w, h, google.ima.ViewMode.NORMAL) } });
+        ro.observe(card);
+        return { play, unload };
+      }
+
+      // ---------- image tile: shows a native image asset in a card ----------
+      function makeImageTile(card, who, fit) {
+        const slot = document.createElement('div'); slot.className = 'imgslot';
+        const tag = document.createElement('span'); tag.className = 'adtag'; tag.textContent = 'Ad';
+        card.append(slot, tag);
+        let cur = null;
+        // Click (mouse, or Enter on the focused card): click trackers on every click, then the landing page
+        card.addEventListener('click', e => {
+          const a = cur; if (!a || !card.classList.contains('live')) return;
+          e.preventDefault();
+          const al = a.imgAsset.link ?? {};
+          const m = fireNativeClick(a.ctx, who, al);
+          const dest = al.url || a.ctx.native.link?.url;   // an asset-level link overrides the ad's link
+          if (dest) { const u = expandMacros(dest, a.ctx); log(m, 'opening landing page', u); window.open(u, '_blank', 'noopener') }
+          else log(m, 'no landing page (link.url is empty)');
+        });
+        function show(ctx, imgAsset) {
+          unload();
+          const a = { ctx, imgAsset, view: null }; cur = a;
+          const i = imgAsset.img;
+          log(who, 'image', `${i.w ?? '?'}x${i.h ?? '?'}`, i.url);
+          const img = new Image(); img.alt = 'Advertisement'; img.className = 'fit-' + fit;
+          img.onload = () => {
+            if (a !== cur) return;
+            const bg = document.createElement('div'); bg.className = 'bg'; bg.style.backgroundImage = `url("${i.url.replace(/"/g, '%22')}")`;
+            slot.replaceChildren(bg, img); card.classList.add('ad', 'live'); card.setAttribute('aria-label', 'Advertisement');
+            fireImageImpression(ctx, who);
+            a.view = watchViewability(ctx, img, VIEW_RULES.filter(r => r.event !== 4), who, () => a === cur);
+          };
+          img.onerror = () => { if (a !== cur) return; log(who, 'image failed to load — no impression from this image', i.url); unload() };
+          img.src = i.url;
+        }
+        function unload() {
+          const a = cur; cur = null;
+          a?.view?.stop();
+          slot.replaceChildren(); card.classList.remove('ad', 'live');
+        }
+        return { show, unload };
+      }
+
+      // ---------- requests ----------
+      async function requestTiles(base, ua, ip, who) {
+        const url = new URL(base);
+        url.searchParams.set('cb', Date.now());   // epoch timestamp (ms): new auction every time
+        url.searchParams.delete('ua'); if (ua) url.search += '&ua=' + encodeURIComponent(ua);
+        url.searchParams.delete('ip'); if (ip && isValidIp(ip)) url.search += '&ip=' + encodeURIComponent(ip);
+        const headers = {};
+        if (ua) headers['User-Agent'] = ua;            // some browsers drop this; the ua parameter is what counts
+        if (ip && isValidIp(ip)) headers['X-Forwarded-For'] = ip;
+        log(who, 'request', url.toString());
+        const r = await fetch(url, { cache: 'no-store', headers });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const body = await r.text();
+        log(who, 'raw response:\n' + body);
+        if (r.status === 204 || !body.trim()) { log(who, 'no fill (empty response)'); return null }
+        return JSON.parse(body);
+      }
+      function startBid(who, ctx) {
+        log(who, 'bid', `id ${ctx.bid.id} · ${ctx.bid.price} ${ctx.currency} · crid ${ctx.bid.crid ?? '-'}`);
+        if (ctx.bid.nurl) fireTracker(ctx, `${who} · win notice (nurl)`, ctx.bid.nurl);
+      }
+
+      const topCards = document.querySelectorAll('#t1 .card');
+      const tile1 = makeVideoTile(topCards[0], 'card 1 video');
+      const tile2 = makeImageTile(topCards[1], 'card 2 image', IMG_FIT);
+      const tile3 = makeVideoTile(topCards[2], 'card 3 video');
+      const tile4 = makeImageTile(topCards[3], 'card 4 image', MM_IMG_FIT);
+
+      async function loadCard1() {
+        const who = 'card 1 video';
+        try {
+          const data = await requestTiles(TILES_URL, TILE_UA, TILE_IP, who); if (!data) return;
+          const p = parseBid(data);
+          if (!p?.videoAsset) { log(who, 'no fill (no bid with a native video)'); return }
+          startBid(who, p.ctx); tile1.play(p.ctx, p.videoAsset);
+        } catch (err) { log(who, 'error:', err.message) }
+      }
+      async function loadCard2() {
+        const who = 'card 2 image';
+        try {
+          const data = await requestTiles(IMG_TILES_URL, IMG_TILE_UA, IMG_TILE_IP, who); if (!data) return;
+          const p = parseBid(data);
+          if (!p?.imgAsset) { log(who, 'no fill (no bid with a native image)'); return }
+          startBid(who, p.ctx); tile2.show(p.ctx, p.imgAsset);
+        } catch (err) { log(who, 'error:', err.message) }
+      }
+      // One multimedia request: video asset → card 3 (IMA), image asset → card 4
+      async function loadCards3and4() {
+        const who = 'cards 3+4 multimedia';
+        try {
+          const data = await requestTiles(MM_TILES_URL, MM_TILE_UA, MM_TILE_IP, who); if (!data) return;
+          const p = parseBid(data);
+          if (!p) { log(who, 'no fill (no bid with a native video or image)'); return }
+          startBid(who, p.ctx);
+          if (p.videoAsset) tile3.play(p.ctx, p.videoAsset); else log('card 3 video', 'no video asset in this bid');
+          if (p.imgAsset) tile4.show(p.ctx, p.imgAsset); else log('card 4 image', 'no image asset in this bid');
+        } catch (err) { log(who, 'error:', err.message) }
+      }
+      loadCard1();
+      loadCard2();
+      loadCards3and4();
+
+      for (const wrap of document.querySelectorAll('.wrap')) {
+        const tr = wrap.querySelector('.track'), prev = wrap.querySelector('.prev'), next = wrap.querySelector('.next');
+        const page = () => Math.max(tr.clientWidth * .85, 200);
+        const upd = () => { prev.disabled = tr.scrollLeft < 4; next.disabled = tr.scrollLeft + tr.clientWidth >= tr.scrollWidth - 4 };
+        prev.addEventListener('click', () => tr.scrollBy({ left: -page() }));
+        next.addEventListener('click', () => tr.scrollBy({ left: page() }));
+        tr.addEventListener('keydown', e => {
+          if (e.key === 'ArrowRight') { e.preventDefault(); tr.scrollBy({ left: page() }) }
+          if (e.key === 'ArrowLeft') { e.preventDefault(); tr.scrollBy({ left: -page() }) }
+        });
+        tr.addEventListener('scroll', upd, { passive: true });
+        const ro = new ResizeObserver(upd); ro.observe(tr); upd();
+        // mouse drag to scroll
+        let down = false, sx = 0, sl = 0, moved = 0;
+        tr.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') return; down = true; moved = 0; sx = e.clientX; sl = tr.scrollLeft });
+        window.addEventListener('pointermove', e => { if (!down) return; const dx = e.clientX - sx; moved = Math.abs(dx); if (moved > 4) { tr.classList.add('drag'); tr.scrollLeft = sl - dx } });
+        window.addEventListener('pointerup', () => {
+          if (!down) return; down = false;
+          if (tr.classList.contains('drag')) {
+            const w = tr.querySelector('.card').offsetWidth + parseFloat(getComputedStyle(tr).gap);
+            const target = Math.round(tr.scrollLeft / w) * w; tr.classList.remove('drag'); tr.scrollTo({ left: target })
+          }
+        });
+        tr.addEventListener('click', e => {
+          if (moved > 4) { e.preventDefault(); e.stopPropagation(); return }           // a drag, not a click
+          if (e.target.closest('.adslot')) return;                                 // let IMA handle ad clicks
+          if (e.target.closest('.card')) e.preventDefault()
+        }, true);
+      }
+    }
+  </script>
+</body>
+
+</html>
