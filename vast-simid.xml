@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<VAST version="4.2">
+    <Ad id="mercedes">
+        <InLine>
+            <AdSystem>SpringServe</AdSystem>
+            <AdTitle>Mercedes_AMG</AdTitle>
+            <AdServingId>simid-001</AdServingId>
+            <Creatives>
+                <Creative id="1027893">
+                    <UniversalAdId idRegistry="springserve.com">1027893-1</UniversalAdId>
+                    <Linear>
+                        <Duration>00:00:30</Duration>
+                        <VideoClicks>
+                            <ClickThrough>
+                                <![CDATA[https://www.mercedes-amg.com/en/home]]>			
+                            </ClickThrough>
+                        </VideoClicks>
+                        <MediaFiles>
+                            <MediaFile bitrate="1200" delivery="progressive" height="480" type="video/mp4" width="854">
+                                <![CDATA[https://assets.springserve.com/video_creatives/001/027/893/1280x720_30s_Edit-7524623.mp4]]>
+                            </MediaFile>
+                            <MediaFile bitrate="5000" delivery="progressive" height="720" type="video/mp4" width="1280">
+                                <![CDATA[https://assets.springserve.com/video_creatives/001/027/893/1280x720_30s_Edit-7524626.mp4]]>
+                            </MediaFile>
+                            <MediaFile bitrate="640" delivery="progressive" height="360" type="video/mp4" width="640">
+                                <![CDATA[https://assets.springserve.com/video_creatives/001/027/893/1280x720_30s_Edit-7524625.mp4]]>
+                            </MediaFile>
+                            <MediaFile bitrate="900" delivery="progressive" height="360" type="video/mp4" width="640">
+                                <![CDATA[https://assets.springserve.com/video_creatives/001/027/893/1280x720_30s_Edit-7524624.mp4]]>
+                            </MediaFile>
+                            <MediaFile bitrate="2000" delivery="progressive" height="720" type="video/mp4" width="1280">
+                                <![CDATA[https://assets.springserve.com/video_creatives/001/027/893/1280x720_30s_Edit-7524622.mp4]]>
+                            </MediaFile>
+                            <MediaFile bitrate="2180" delivery="progressive" height="720" type="video/mp4" width="1280">
+                                <![CDATA[https://assets.springserve.com/video_creatives/001/027/893/1280x720_30s_Edit.mp4]]>
+                            </MediaFile>
+                            <InteractiveCreativeFile type="text/html" apiFramework="SIMID" variableDuration="false">
+                                <![CDATA[https://ckokon.github.io/hoppr/simid-ad.html]]>
+                            </InteractiveCreativeFile>
+                        </MediaFiles>
+                    </Linear>
+                </Creative>
+            </Creatives>
+            <Pricing currency="USD" model="CPM">
+                <![CDATA[0.01]]>
+            </Pricing>
+        </InLine>
+    </Ad>
+</VAST>
