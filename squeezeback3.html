@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" href="ss_32x32.png">
+  <title>SpringServe Tiles Ads</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <!-- Shaka Player: plays HLS (.m3u8), MPEG-DASH (.mpd) and plain MP4/WebM for the background video -->
+  <script src="https://cdn.jsdelivr.net/npm/shaka-player@5.3.6/dist/shaka-player.compiled.js"
+    integrity="sha384-jqzqM5YxxEU0mPasJt+9ftmh2tV/OXVjjuXGfFQE+yau20bBDqzIvf2cejbOf9K6"
+    crossorigin="anonymous"></script>
+
+  <style>
+    /* TV backdrop: a photo of a TV, sized so that its screen is exactly 1024x576 on the page.
+       The --scr-* values are the screen rectangle measured in the original image's pixels;
+       change them (and the image size) if you swap in a different TV photo. */
+    #tvFrame {
+      --img-w: 1164;
+      /* samsung.avif is 1164x776 */
+      --img-h: 776;
+      --scr-x: 58;
+      /* screen's top-left corner in the image */
+      --scr-y: 60;
+      --scr-w: 1048;
+      /* screen width in the image (1048x590 ≈ 16:9) */
+
+      position: relative;
+      width: calc(var(--img-w) * 1024px / var(--scr-w));
+      aspect-ratio: 1164 / 776;
+      margin: 0 auto;
+      background: url("samsung.avif") center / 100% 100% no-repeat;
+    }
+
+    /* Player: laid out at 1280x720 (the size the tiles are made for, e.g. sizes=1280x720 and
+       Tile2 at left 1156px), then shrunk by 0.8 to 1024x576 so it sits on the TV's screen.
+       Everything inside keeps its 1280x720 coordinates. */
+    #content {
+      width: 1280px;
+      height: 720px;
+      position: absolute;
+      left: calc(var(--scr-x) * 1024px / var(--scr-w));
+      top: calc(var(--scr-y) * 1024px / var(--scr-w));
+      transform: scale(0.8);
+      /* 1024 / 1280 */
+      transform-origin: top left;
+      overflow: hidden;
+      background-color: #000;
+      box-shadow: 0 0 0 2.5px #000;
+      /* 2px after scaling: hides the photo's screen edge where it meets the player */
+    }
+
+    #contentElement {
+      display: block;
+    }
+
+    #content .position-absolute {
+      z-index: 1;
+    }
+
+    #adContainerLayer1 {
+      top: 0px;
+      left: 0px;
+      transform-origin: top left;
+    }
+
+    #adContainerLayer1.top-layer {
+      z-index: 9999 !important;
+    }
+
+    #adContainerLayer2 {
+      top: 30px;
+      left: 1156px;
+      transform-origin: top left;
+    }
+
+    #adContainerLayer2.top-layer {
+      z-index: 9999 !important;
+    }
+
+    .bg-panel {
+      background-image: url('background2.png');
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+    }
+
+    #nativeAdContainerLayer1 img,
+    #nativeAdContainerLayer2 img {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+
+    /* "Click for sound": the browser blocked the background video's sound at launch.
+       Sizes are in the 1280x720 player layout (shown at 0.8 on the TV). */
+    #bgSoundBtn {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      z-index: 10000;
+      /* above tiles, even ones brought to the top layer */
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 15px;
+      border: 0;
+      border-radius: 22px;
+      background: rgba(0, 0, 0, 0.75);
+      color: #fff;
+      font-size: 17.5px;
+      font-weight: 600;
+      cursor: pointer;
+      animation: bgSoundPulse 1.6s ease-in-out infinite;
+    }
+
+    #bgSoundBtn[hidden] {
+      display: none;
+    }
+
+    #bgSoundBtn svg {
+      width: 22px;
+      height: 22px;
+      fill: currentColor;
+    }
+
+    @keyframes bgSoundPulse {
+      50% {
+        box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.25);
+      }
+    }
+
+    .scale-slider {
+      width: 180px;
+      min-width: 140px;
+      max-width: 220px;
+    }
+
+    .scale-number {
+      width: 90px;
+      min-width: 80px;
+      max-width: 110px;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container-fluid bg-dark text-center">
+    <a class="text-decoration-none" href="https://www.magnite.com/sellers/">
+      <img class="img-fluid align-middle" src="ss_50x50.png" alt="SpringServe Logo">
+      <span class="text-white align-middle fs-1">&nbsp;SpringServe Tiles Ad</span>
+    </a>
+  </div>
+
+  <div class="container mt-1 font-monospace">
+
+    <!-- Background video -->
+    <div class="input-group mb-1">
+      <label class="input-group-text bg-dark text-white fs-6 ms-2" for="video-url-input">Video</label>
+      <input class="form-control fs-6" id="video-url-input" type="url"
+        value="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">
+      <button class="btn btn-primary ms-1 me-2" id="load_video" type="button">Load Video</button>
+    </div>
+
+    <!-- Layer 1 Controls -->
+    <div class="input-group mb-1 align-items-center">
+      <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ad-tag-layer1">Tile1</label>
+      <input class="form-control fs-6" id="ad-tag-layer1" type="url"
+        value="https://tiles.springserve.com/nv/1046618?w=1920&h=1080&sizes=1920x1080">
+
+      <span class="input-group-text ms-1">Scale</span>
+      <input class="form-range scale-slider ms-1" id="videoScaleRange" type="range" min="0.0" max="1.00" step="0.01"
+        value="1.00" aria-label="Video scale slider">
+      <input class="form-control scale-number ms-1" id="videoScaleNumber" type="number" min="0.00" max="1.00"
+        step="0.01" value="1.00" inputmode="decimal" aria-label="Video scale number input">
+
+      <button class="btn btn-warning ms-1" id="forward_tiles1">▲</button>
+      <button class="btn btn-danger ms-1" id="backward_tiles1">▼</button>
+      <button class="btn btn-primary ms-1" id="load_tiles1">Load</button>
+      <button class="btn btn-info ms-1 me-2" id="clear_tiles1">Unload</button>
+    </div>
+
+    <!-- Layer 2 Controls -->
+    <div class="input-group mb-1">
+      <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ad-tag-layer2">Tile2</label>
+      <input class="form-control fs-6" id="ad-tag-layer2" type="url"
+        value="https://tiles.springserve.com/nv/951774?w=1920&h=1080&sizes=120x600">
+
+      <button class="btn btn-secondary ms-1" id="scale90">0.9x</button>
+      <button class="btn btn-secondary ms-1" id="full">Full</button>
+      <button class="btn btn-warning ms-1" id="forward_tiles2">▲</button>
+      <button class="btn btn-danger ms-1" id="backward_tiles2">▼</button>
+      <button class="btn btn-primary ms-1" id="load_tiles2">Load</button>
+      <button class="btn btn-info ms-1 me-2" id="clear_tiles2">Unload</button>
+    </div>
+
+    <!-- TV backdrop; the player sits on its screen -->
+    <div class="mb-3" id="tvFrame">
+    <!-- Content Display (#content clips children because of overflow:hidden) -->
+    <div class="bg-panel" id="content">
+
+      <div class="position-absolute" id="adContainerLayer1">
+        <div id="nativeAdContainerLayer1"></div>
+      </div>
+
+      <div class="position-absolute" id="adContainerLayer2">
+        <div id="nativeAdContainerLayer2"></div>
+      </div>
+
+      <div class="position-absolute">
+        <!-- Source is set from the Video URL field on page load (Shaka Player) -->
+        <video id="contentElement" width="1280" height="720" controls loop playsinline></video>
+      </div>
+
+      <!-- Shown only when the browser blocked sound at launch -->
+      <button id="bgSoundBtn" type="button" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.47 4.47 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23z"/></svg>
+        Click for sound
+      </button>
+
+    </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================
+    // DOM Elements
+    // =========================
+    const adContainerLayer1 = document.getElementById("adContainerLayer1");
+    const nativeAdContainerLayer1 = document.getElementById("nativeAdContainerLayer1");
+    const adContainerLayer2 = document.getElementById("adContainerLayer2");
+    const nativeAdContainerLayer2 = document.getElementById("nativeAdContainerLayer2");
+    const video = document.getElementById("contentElement");
+
+    const forward1Btn = document.getElementById("forward_tiles1");
+    const backward1Btn = document.getElementById("backward_tiles1");
+    const forward2Btn = document.getElementById("forward_tiles2");
+    const backward2Btn = document.getElementById("backward_tiles2");
+
+    const loadTiles1Btn = document.getElementById("load_tiles1");
+    const loadTiles2Btn = document.getElementById("load_tiles2");
+    const clearTiles1Btn = document.getElementById("clear_tiles1");
+    const clearTiles2Btn = document.getElementById("clear_tiles2");
+
+    const adTagLayer1 = document.getElementById("ad-tag-layer1");
+    const adTagLayer2 = document.getElementById("ad-tag-layer2");
+
+    const videoScaleRange = document.getElementById("videoScaleRange");
+    const videoScaleNumber = document.getElementById("videoScaleNumber");
+
+    // =========================
+    // Helpers
+    // =========================
+    const clamp = (num, min, max) => Math.min(Math.max(num, min), max);
+
+    // Track "real" playback transitions
+    let tilesAreLoaded = false;
+    let startingBackground = false;   // true while the page loads/starts the background video
+    let lastPlaybackState = video.paused ? "paused" : "playing";
+
+    // ✅ Freeze tile logic during scale interaction
+    let scaleFreeze = false;
+    let scaleFreezeTimer = null;
+
+    function freezeTileLogicBriefly(ms = 350) {
+      scaleFreeze = true;
+      if (scaleFreezeTimer) clearTimeout(scaleFreezeTimer);
+      scaleFreezeTimer = setTimeout(() => {
+        scaleFreeze = false;
+      }, ms);
+    }
+
+    // =========================
+    // Scaling (stable + fixes 0->1 jump)
+    // =========================
+    let activeScaleRAF = null;
+
+    function animateScale(element, targetScale, duration = 250) {
+      if (activeScaleRAF) cancelAnimationFrame(activeScaleRAF);
+
+      element.style.transformOrigin = "top left";
+
+      const style = window.getComputedStyle(element);
+      const matrix = new DOMMatrixReadOnly(style.transform === "none" ? "" : style.transform);
+
+      // keep 0 as 0 (don't fallback to 1)
+      const startScale = Number.isFinite(matrix.a) ? matrix.a : 1;
+
+      const startTime = performance.now();
+
+      const step = (now) => {
+        const elapsed = now - startTime;
+        const t = Math.min(elapsed / duration, 1);
+
+        const scale = startScale + (targetScale - startScale) * t;
+        element.style.transform = `scale(${scale})`;
+
+        if (t < 1) activeScaleRAF = requestAnimationFrame(step);
+        else activeScaleRAF = null;
+      };
+
+      activeScaleRAF = requestAnimationFrame(step);
+    }
+
+    function setVideoScale(rawValue) {
+      // ✅ Freeze tile logic so scale(0) -> scale(up) never unloads/reloads tiles
+      freezeTileLogicBriefly();
+
+      const v = clamp(Number(rawValue), 0.0, 1.0);
+      const fixed = Math.round(v * 100) / 100;
+
+      // sync UI to 2dp
+      videoScaleRange.value = fixed.toFixed(2);
+      videoScaleNumber.value = fixed.toFixed(2);
+
+      animateScale(video, fixed);
+    }
+
+    // Slider + number input sync
+    videoScaleRange.addEventListener("input", (e) => setVideoScale(e.target.value));
+    videoScaleNumber.addEventListener("input", (e) => setVideoScale(e.target.value));
+    videoScaleNumber.addEventListener("blur", (e) => setVideoScale(e.target.value));
+
+    document.getElementById("scale90").addEventListener("click", () => setVideoScale(0.9));
+    document.getElementById("full").addEventListener("click", () => setVideoScale(1.0));
+
+    // =========================
+    // Layer z-index controls
+    // =========================
+    forward1Btn.addEventListener("click", () => adContainerLayer1.classList.add("top-layer"));
+    backward1Btn.addEventListener("click", () => adContainerLayer1.classList.remove("top-layer"));
+    forward2Btn.addEventListener("click", () => adContainerLayer2.classList.add("top-layer"));
+    backward2Btn.addEventListener("click", () => adContainerLayer2.classList.remove("top-layer"));
+
+    // =========================
+    // Tile load/unload (stable)
+    // =========================
+    const tileState = {
+      layer1: { controller: null, inFlight: false },
+      layer2: { controller: null, inFlight: false }
+    };
+
+    function setLoadButtonState(button, state) {
+      // state: "idle" | "loading" | "on" | "off"
+      if (state === "loading") {
+        button.disabled = true;
+        button.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Loading`;
+        return;
+      }
+
+      button.disabled = false;
+
+      if (state === "on") {
+        button.innerHTML = "ON";
+        button.classList.remove("btn-primary", "btn-danger");
+        button.classList.add("btn-success");
+        return;
+      }
+
+      if (state === "off") {
+        button.innerHTML = "OFF";
+        button.classList.remove("btn-primary", "btn-success");
+        button.classList.add("btn-danger");
+        return;
+      }
+
+      // idle
+      button.innerHTML = "Load";
+      button.classList.remove("btn-success", "btn-danger");
+      button.classList.add("btn-primary");
+    }
+
+    async function loadTile({ layerKey, adTagInput, nativeContainer, button }) {
+      const state = tileState[layerKey];
+      if (state.inFlight) return;
+
+      if (state.controller) state.controller.abort();
+      state.controller = new AbortController();
+      state.inFlight = true;
+
+      setLoadButtonState(button, "loading");
+
+      try {
+        const tilesUrl = adTagInput.value.trim();
+        const response = await fetch(tilesUrl, { signal: state.controller.signal });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+
+        const data = await response.json();
+        const admStr = data?.seatbid?.[0]?.bid?.[0]?.adm;
+        const adm = typeof admStr === "string" ? JSON.parse(admStr) : {};
+
+        const imgUrl = adm?.native?.assets?.[0]?.img?.url;
+        if (!imgUrl) throw new Error("No image URL");
+
+        const img = document.createElement("img");
+        img.src = imgUrl;
+        img.alt = "Tile creative";
+
+        nativeContainer.innerHTML = "";
+        nativeContainer.appendChild(img);
+
+        const imp = adm?.native?.imptrackers?.[0];
+        if (imp) fetch(imp).catch(() => { });
+
+        setLoadButtonState(button, "on");
+      } catch (err) {
+        if (err?.name !== "AbortError") {
+          console.error(err);
+          setLoadButtonState(button, "off");
+        }
+      } finally {
+        state.inFlight = false;
+      }
+    }
+
+    function unloadTile({ layerKey, nativeContainer, button }) {
+      const state = tileState[layerKey];
+      if (state.controller) state.controller.abort();
+      state.controller = null;
+      state.inFlight = false;
+
+      nativeContainer.innerHTML = "";
+      setLoadButtonState(button, "idle");
+    }
+
+    // Bind load/unload buttons
+    loadTiles1Btn.addEventListener("click", () =>
+      loadTile({
+        layerKey: "layer1",
+        adTagInput: adTagLayer1,
+        nativeContainer: nativeAdContainerLayer1,
+        button: loadTiles1Btn
+      })
+    );
+
+    loadTiles2Btn.addEventListener("click", () =>
+      loadTile({
+        layerKey: "layer2",
+        adTagInput: adTagLayer2,
+        nativeContainer: nativeAdContainerLayer2,
+        button: loadTiles2Btn
+      })
+    );
+
+    clearTiles1Btn.addEventListener("click", () =>
+      unloadTile({
+        layerKey: "layer1",
+        nativeContainer: nativeAdContainerLayer1,
+        button: loadTiles1Btn
+      })
+    );
+
+    clearTiles2Btn.addEventListener("click", () =>
+      unloadTile({
+        layerKey: "layer2",
+        nativeContainer: nativeAdContainerLayer2,
+        button: loadTiles2Btn
+      })
+    );
+
+    function loadBothTiles() {
+      if (tilesAreLoaded) return;
+      tilesAreLoaded = true;
+      loadTiles1Btn.click();
+      loadTiles2Btn.click();
+    }
+
+    function unloadBothTiles() {
+      if (!tilesAreLoaded) return;
+      tilesAreLoaded = false;
+      clearTiles1Btn.click();
+      clearTiles2Btn.click();
+    }
+
+    // =========================
+    // Playback-driven tile logic (stable)
+    // =========================
+    function reconcileTilesWithPlayback() {
+      // ✅ During slider moves (including 0 -> up), do NOTHING to tiles
+      if (scaleFreeze) return;
+      // ✅ While the page itself is loading/starting the background video, its pauses are not the viewer's
+      if (startingBackground) return;
+
+      const nowState = video.paused ? "paused" : "playing";
+      if (nowState === lastPlaybackState) return;
+      lastPlaybackState = nowState;
+
+      if (nowState === "paused") {
+        if (!video.ended) loadBothTiles();
+      } else {
+        unloadBothTiles();
+      }
+    }
+
+    ["play", "pause", "ended"].forEach((evt) => {
+      video.addEventListener(evt, () => {
+        if (evt === "ended") {
+          if (!scaleFreeze) unloadBothTiles();
+          lastPlaybackState = "paused";
+          return;
+        }
+        reconcileTilesWithPlayback();
+      });
+    });
+
+    video.addEventListener("playing", reconcileTilesWithPlayback);
+
+    // =========================
+    // Background video (Shaka Player) — starts with sound
+    //
+    // Browsers usually refuse to autoplay with sound before the viewer has clicked or
+    // pressed a key on the page. So: try with sound; if that is refused, play muted, show
+    // "Click for sound", and turn the sound on at the first click or key press on the page.
+    // The tiles are images with no sound, so the background keeps its sound while they show.
+    // =========================
+    const videoUrlInput = document.getElementById("video-url-input");
+    const loadVideoBtn = document.getElementById("load_video");
+    const bgSoundBtn = document.getElementById("bgSoundBtn");
+
+    let player = null;
+    let playerReady = null;
+
+    function initPlayer() {
+      if (typeof shaka === "undefined") {
+        console.warn("Shaka Player did not load; falling back to the native player (MP4/WebM only).");
+        return Promise.resolve();
+      }
+      shaka.polyfill.installAll();
+      if (!shaka.Player.isBrowserSupported()) {
+        console.warn("Shaka Player is not supported in this browser; falling back to the native player.");
+        return Promise.resolve();
+      }
+      const p = new shaka.Player();
+      p.addEventListener("error", (e) => {
+        const err = e.detail;
+        console.error(`Shaka error ${err.code} (category ${err.category}):`, err);
+      });
+      return p.attach(video).then(() => { player = p; });
+    }
+
+    async function loadVideo() {
+      const src = videoUrlInput.value.trim();
+      if (!src) return;
+      try {
+        new URL(src);   // basic validation
+      } catch {
+        console.error(`Invalid video URL: ${src}`);
+        videoUrlInput.classList.add("is-invalid");
+        return;
+      }
+      videoUrlInput.classList.remove("is-invalid");
+
+      startingBackground = true;   // tile logic ignores the pauses/plays this causes
+      unloadBothTiles();
+      try {
+        await playerReady;
+        try {
+          if (player) {
+            await player.load(src);   // Shaka detects HLS / DASH / MP4 from the URL and response
+          } else {
+            video.src = src;
+            video.load();
+          }
+          console.log(`Video loaded: ${src}`);
+        } catch (err) {
+          videoUrlInput.classList.add("is-invalid");
+          console.error(`Could not load video (code ${err.code ?? "n/a"}): ${src}`, err);
+          return;
+        }
+        await startBackgroundWithSound();
+      } finally {
+        startingBackground = false;
+        // From here on, only the viewer's own pause / play moves the tiles
+        lastPlaybackState = video.paused ? "paused" : "playing";
+      }
+    }
+
+    async function startBackgroundWithSound() {
+      try {
+        video.muted = false;
+        await video.play();
+        console.log("Background video playing with sound");
+      } catch (err) {
+        if (err.name !== "NotAllowedError") {
+          console.warn(`Background video could not start: ${err.message}`);
+          return;
+        }
+        video.muted = true;
+        armBackgroundUnmute();
+        try {
+          await video.play();
+          console.warn("Browser blocked autoplay with sound: background video playing muted; " +
+            "sound turns on at the first click or key press on the page");
+        } catch (err2) {
+          console.warn(`Autoplay blocked: ${err2.message} — press play to start`);
+        }
+      }
+    }
+
+    // "Click for sound" button on the TV, shown only while the sound is blocked
+    bgSoundBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      // If even muted autoplay was refused, this click also starts the video
+      if (video.paused && !tilesAreLoaded) video.play().catch(err => console.warn(err.message));
+    });
+
+    let unmuteArmed = false;
+    function armBackgroundUnmute() {
+      if (unmuteArmed) return;
+      unmuteArmed = true;
+      bgSoundBtn.hidden = false;
+      const unmute = () => {
+        document.removeEventListener("pointerdown", unmute, true);
+        document.removeEventListener("keydown", unmute, true);
+        unmuteArmed = false;
+        bgSoundBtn.hidden = true;
+        video.muted = false;
+        console.log("Background video sound turned on");
+      };
+      document.addEventListener("pointerdown", unmute, true);
+      document.addEventListener("keydown", unmute, true);
+    }
+
+    loadVideoBtn.addEventListener("click", loadVideo);
+    videoUrlInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        loadVideo();
+      }
+    });
+    videoUrlInput.addEventListener("input", () => videoUrlInput.classList.remove("is-invalid"));
+
+    video.addEventListener("error", () => {
+      const err = video.error;
+      if (err) console.error(`Video error (code ${err.code}): could not play ${video.currentSrc || video.src}`);
+    });
+
+    // =========================
+    // Init
+    // =========================
+    setVideoScale(videoScaleRange.value ?? 1.0);
+    // Set baseline without triggering tile logic during init scale animation
+    freezeTileLogicBriefly(0);
+    reconcileTilesWithPlayback();
+
+    // Set up Shaka, then load and start the background video from the Video field
+    playerReady = initPlayer().catch(err => console.error("Shaka init failed:", err));
+    loadVideo();
+  </script>
+</body>
+
+</html>
